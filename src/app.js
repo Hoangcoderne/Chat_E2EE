@@ -2,6 +2,7 @@
 // Khởi tạo Express app, gắn middleware và routes.
 
 const express      = require('express');
+const fs           = require('fs');
 const path         = require('path');
 const helmet       = require('helmet');
 const cors         = require('cors');
@@ -83,8 +84,9 @@ app.get('/health', async (req, res) => {
     });
 });
 
-//  Static files 
-app.use(express.static(path.join(__dirname, '../public')));
+//  Static files (React + Vite production bundle)
+const clientDistDir = path.join(__dirname, '../client/dist');
+app.use(express.static(clientDistDir));
 
 //  Rate limiting
 // Thứ tự quan trọng: specific limiters TRƯỚC apiLimiter chung
@@ -98,6 +100,18 @@ app.use('/api/',                     apiLimiter);
 app.use('/api/auth',   authRoutes);
 app.use('/api/chat',   chatRoutes);
 app.use('/api/groups', groupRoutes);
+
+//  SPA fallback (serves React routes: /, /login, /register, /forgot-password)
+app.use((req, res, next) => {
+    if (req.method !== 'GET' || req.path.startsWith('/api/') || req.path.startsWith('/socket.io')) {
+        return next();
+    }
+    const indexHtml = path.join(clientDistDir, 'index.html');
+    if (fs.existsSync(indexHtml)) {
+        return res.sendFile(indexHtml);
+    }
+    next();
+});
 
 //  Global error handler 
 // Bắt tất cả lỗi không được xử lý trong routes / middleware phía trên.

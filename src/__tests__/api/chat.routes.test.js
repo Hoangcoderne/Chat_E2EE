@@ -119,6 +119,30 @@ describe('GET /api/chat/history/:partnerId', () => {
     expect(res.status).toBe(401);
     expect(chatController.getChatHistory).not.toHaveBeenCalled();
   });
+
+  test('before hợp lệ (ISO 8601) + limit hợp lệ → controller được gọi', async () => {
+    const res = await request(app)
+      .get('/api/chat/history/507f1f77bcf86cd799439011?before=2026-06-01T00:00:00.000Z&limit=50')
+      .set('Authorization', `Bearer ${makeToken()}`);
+    expect(res.status).toBe(200);
+    expect(chatController.getChatHistory).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ['before=abc',          'before'],
+    ['before=',             'before'],
+    ['limit=0',             'limit'],
+    ['limit=101',           'limit'],
+    ['limit=ten',           'limit'],
+  ])('query %s → 400 VALIDATION_ERROR, controller không được gọi', async (qs, field) => {
+    const res = await request(app)
+      .get(`/api/chat/history/507f1f77bcf86cd799439011?${qs}`)
+      .set('Authorization', `Bearer ${makeToken()}`);
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(res.body.errors.map(e => e.field)).toContain(field);
+    expect(chatController.getChatHistory).not.toHaveBeenCalled();
+  });
 });
 
 // ════════════════════════════════════════════════════════════════════════

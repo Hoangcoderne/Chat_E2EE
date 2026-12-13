@@ -1,0 +1,182 @@
+@import "tailwindcss";
+@import "@fontsource/ibm-plex-sans/400.css";
+@import "@fontsource/ibm-plex-sans/500.css";
+@import "@fontsource/ibm-plex-sans/600.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+
+@theme {
+  /* Fonts */
+  --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Neutral ramp — quiet graphite-ink light theme */
+  --color-canvas: #fafafa;
+  --color-sidebar: #f4f4f5;
+  --color-surface: #ffffff;
+  --color-raised: #ececee;
+  --color-active: #e4e4e7;
+
+  /* Text roles — 3 strict roles + ink-on-dark */
+  --color-ink: #171717;
+  --color-ink-secondary: #525252;
+  --color-ink-muted: #6b6b70;
+  --color-ink-inverse: #f7f6f2;
+
+  /* Brass accent — 5.45:1 contrast with white */
+  --color-brass: #9a5b13;
+  --color-brass-hover: #7f490d;
+  --color-brass-soft: #f6efe4;
+  --color-brass-border: #e3cfb2;
+
+  /* Burnished metal plate for Recovery Key moment */
+  --color-plate: #1b1a18;
+  --color-plate-cell: #252320;
+  --color-plate-ink: #f4eee4;
+  --color-plate-muted: #a69c8e;
+  --color-plate-brass: #d4a66a;
+
+  /* Semantic — toned inside palette */
+  --color-positive: #16a34a;
+  --color-positive-soft: #eef8f1;
+  --color-positive-border: #c5e6cf;
+  --color-negative: #dc2626;
+  --color-negative-soft: #fdf2f2;
+  --color-negative-border: #f5c6c6;
+  --color-warning: #b45309;
+  --color-warning-soft: #fef8ec;
+  --color-warning-border: #f0d7a7;
+
+  /* Hairlines */
+  --color-hairline: rgba(23, 23, 23, 0.08);
+  --color-hairline-strong: rgba(23, 23, 23, 0.15);
+
+  /* Motion */
+  --ease-out-expo: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Shadows — soft neutral, light theme floating layers only */
+  --shadow-subtle: 0 1px 2px rgba(23, 23, 23, 0.05);
+  --shadow-float: 0 8px 24px rgba(23, 23, 23, 0.08);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "cv02", "cv03", "cv04";
+  }
+
+  button,
+  input,
+  textarea {
+    font-family: inherit;
+  }
+}
+
+/* Controlled motion — transform & opacity only, single easing curve */
+@keyframes panelEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes menuEnter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes highlightPulse {
+  0%,
+  100% {
+    background-color: transparent;
+  }
+  30%,
+  70% {
+    background-color: rgba(154, 91, 19, 0.1);
+  }
+}
+
+@keyframes typingPulse {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+  }
+  40% {
+    opacity: 0.9;
+  }
+}
+
+.animate-panel-enter {
+  animation: panelEnter 320ms var(--ease-out-expo) both;
+}
+
+.animate-menu-enter {
+  animation: menuEnter 160ms var(--ease-out-expo) both;
+}
+
+.animate-msg-highlight {
+  animation: highlightPulse 1400ms var(--ease-out-expo);
+}
+
+.typing-dot {
+  animation: typingPulse 1.2s ease-in-out infinite;
+}
+
+.typing-dot-2 {
+  animation-delay: 180ms;
+}
+
+.typing-dot-3 {
+  animation-delay: 360ms;
+}
+
+/* Engraved recovery key plate inner highlight */
+.recovery-plate {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Disable browser scroll anchoring inside chat stream so manual scrollTop compensation is exact */
+.messages-scroll {
+  overflow-anchor: none;
+}
+
+/* Quiet thin scrollbars */
+.quiet-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.quiet-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.quiet-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(23, 23, 23, 0.12);
+  border-radius: 3px;
+}
+
+.quiet-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(23, 23, 23, 0.22);
+}

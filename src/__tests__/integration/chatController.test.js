@@ -79,7 +79,7 @@ describe('chatController.getChatHistory()', () => {
   test('friendship blocked → vẫn cho xem history (hai bên từng có quan hệ)', async () => {
     mockValidFriendship('blocked');
     Message.find.mockReturnValue({
-      sort: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([]) })
+      sort: jest.fn().mockReturnValue({ limit: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }) })
     });
     Message.updateMany.mockResolvedValue({ modifiedCount: 0 });
 
@@ -100,7 +100,7 @@ describe('chatController.getChatHistory()', () => {
     ];
     Message.find.mockReturnValue({
       sort: jest.fn().mockReturnValue({
-        limit: jest.fn().mockResolvedValue(msgs)
+        limit: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue(msgs) })
       })
     });
     Message.updateMany.mockResolvedValue({ modifiedCount: 0 });
@@ -116,7 +116,7 @@ describe('chatController.getChatHistory()', () => {
     mockValidFriendship();
     Message.find.mockReturnValue({
       sort: jest.fn().mockReturnValue({
-        limit: jest.fn().mockResolvedValue([])
+        limit: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) })
       })
     });
     Message.updateMany.mockResolvedValue({ modifiedCount: 1 });
@@ -133,7 +133,7 @@ describe('chatController.getChatHistory()', () => {
     mockValidFriendship();
     Message.find.mockReturnValue({
       sort: jest.fn().mockReturnValue({
-        limit: jest.fn().mockResolvedValue([])
+        limit: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) })
       })
     });
     Message.updateMany.mockResolvedValue({});
@@ -153,7 +153,7 @@ describe('chatController.getChatHistory()', () => {
   test('Friendship.findOne được gọi với đúng cả hai chiều (requester/recipient)', async () => {
     mockValidFriendship();
     Message.find.mockReturnValue({
-      sort: jest.fn().mockReturnValue({ limit: jest.fn().mockResolvedValue([]) })
+      sort: jest.fn().mockReturnValue({ limit: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }) })
     });
     Message.updateMany.mockResolvedValue({});
 
@@ -166,6 +166,97 @@ describe('chatController.getChatHistory()', () => {
     // Chấp nhận cả accepted và blocked
     expect(callArg.status.$in).toContain('accepted');
     expect(callArg.status.$in).toContain('blocked');
+  });
+
+  // ── Hình dạng query khớp index { sender, recipient, timestamp } ─────────
+  function mockFindChain(result = []) {
+    const chain = {
+      sort:  jest.fn(() => chain),
+      limit: jest.fn(() => chain),
+      lean:  jest.fn().mockResolvedValue(result),
+    };
+    Message.find.mockReturnValue(chain);
+    Message.updateMany.mockResolvedValue({});
+    return chain;
+  }
+
+  test('INDEX: có before → timestamp.$lte nằm TRONG từng nhánh $or, sort timestamp desc, limit+1, không gọi updateMany', async () => {
+    mockValidFriendship();
+    const chain = mockFindChain();
+    const before = '2026-06-01T00:00:00.000Z';
+    const req = mkReq({}, { partnerId: 'uid_bob' }, 'uid_alice');
+    req.query = { before, limit: '30' };
+
+    await chatController.getChatHistory(req, mkRes());
+
+    const filter = Message.find.mock.calls[0][0];
+    expect(filter).not.toHaveProperty('timestamp'); // không để ở cấp ngoài $or
+    expect(filter.$or).toEqual([
+      { sender: 'uid_alice', recipient: 'uid_bob',   timestamp: { $lte: new Date(before) } },
+      { sender: 'uid_bob',   recipient: 'uid_alice', timestamp: { $lte: new Date(before) } },
+    ]);
+    expect(chain.sort).toHaveBeenCalledWith({ timestamp: -1 });
+    expect(chain.limit).toHaveBeenCalledWith(31); // limit + 1 để tính hasMore chính xác
+    expect(chain.lean).toHaveBeenCalled();
+    expect(Message.updateMany).not.toHaveBeenCalled(); // không mark-read ở các trang cũ
+  });
+
+  test('INDEX: không có before → mỗi nhánh $or chỉ có sender/recipient và gọi updateMany mark-read', async () => {
+    mockValidFriendship();
+    mockFindChain();
+
+    await chatController.getChatHistory(mkReq({}, { partnerId: 'uid_bob' }, 'uid_alice'), mkRes());
+
+    const filter = Message.find.mock.calls[0][0];
+    expect(filter.$or).toEqual([
+      { sender: 'uid_alice', recipient: 'uid_bob' },
+      { sender: 'uid_bob',   recipient: 'uid_alice' },
+    ]);
+    expect(Message.updateMany).toHaveBeenCalledTimes(1);
+  });
+
+  test('limit mặc định 50 (query 51), tối đa 100 (query 101)', async () => {
+    mockValidFriendship();
+    let chain = mockFindChain();
+    await chatController.getChatHistory(mkReq({}, { partnerId: 'uid_bob' }), mkRes());
+    expect(chain.limit).toHaveBeenCalledWith(51);
+
+    chain = mockFindChain();
+    const req = mkReq({}, { partnerId: 'uid_bob' });
+    req.query = { limit: '1000' };
+    await chatController.getChatHistory(req, mkRes());
+    expect(chain.limit).toHaveBeenCalledWith(101);
+  });
+
+  test('hasMore = true khi DB trả về > limit (limit + 1), cắt bỏ phần tử dư và trả cũ → mới', async () => {
+    mockValidFriendship();
+    const m3 = fakeMsg({ timestamp: new Date('2026-01-03') });
+    const m2 = fakeMsg({ timestamp: new Date('2026-01-02') });
+    const m1 = fakeMsg({ timestamp: new Date('2026-01-01') });
+    mockFindChain([m3, m2, m1]); // DB trả mới → cũ (3 > limit 2)
+    const req = mkReq({}, { partnerId: 'uid_bob' });
+    req.query = { limit: '2' };
+
+    const res = mkRes();
+    await chatController.getChatHistory(req, res);
+
+    expect(res._body.hasMore).toBe(true);
+    expect(res._body.messages.map(m => m._id)).toEqual([m2._id, m3._id]);
+  });
+
+  test('hasMore = false khi tổng tin đúng bằng bội số của limit (tránh 1 request rỗng)', async () => {
+    mockValidFriendship();
+    const m2 = fakeMsg({ timestamp: new Date('2026-01-02') });
+    const m1 = fakeMsg({ timestamp: new Date('2026-01-01') });
+    mockFindChain([m2, m1]); // DB chỉ có đúng 2 tin khi query limit + 1 = 3
+    const req = mkReq({}, { partnerId: 'uid_bob' });
+    req.query = { limit: '2' };
+
+    const res = mkRes();
+    await chatController.getChatHistory(req, res);
+
+    expect(res._body.hasMore).toBe(false);
+    expect(res._body.messages.map(m => m._id)).toEqual([m1._id, m2._id]);
   });
 });
 

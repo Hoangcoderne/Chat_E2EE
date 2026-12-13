@@ -1,4 +1,6 @@
 /node_modules
+client/node_modules
+client/dist
 .env
 package-lock.json
 package-lock.json
@@ -7,3 +9,4 @@ DANH_SACH_KIEM_TRA_VA_BUOC_TIEP_THEO_VI.md
 logs/combined.log
 logs/error.log
 /postman
+/.agents

@@ -28,29 +28,39 @@ exports.getChatHistory = async (req, res) => {
             return res.status(403).json({ message: 'Không có quyền xem lịch sử chat.' });
         }
 
+        // Dùng index { sender: 1, recipient: 1, timestamp: 1 } (ESR).
+        // - Đặt khoảng timestamp TRONG từng nhánh $or để mỗi nhánh là IXSCAN có bounds đầy đủ.
+        // - Dùng $lte (thay vì $lt) để không bỏ sót tin trùng mili-giây ở ranh giới trang;
+        //   client tự loại trùng theo _id.
+        // - Lấy limit + 1 bản ghi để biết chính xác còn trang sau hay không (tránh 1 request rỗng).
+        // MongoDB quét ngược hai nhánh, SORT_MERGE theo timestamp và dừng khi đủ limit + 1
+        // → không sort trong bộ nhớ, chỉ chạm ~(limit + 1) document.
+        const range = before ? { timestamp: { $lte: before } } : {};
         const filter = {
             $or: [
-                { sender: currentUserId, recipient: partnerId },
-                { sender: partnerId,     recipient: currentUserId }
+                { sender: currentUserId, recipient: partnerId,     ...range },
+                { sender: partnerId,     recipient: currentUserId, ...range },
             ]
         };
-        if (before) filter.timestamp = { $lt: before };
 
-        const messages = await Message.find(filter)
+        const rows = await Message.find(filter)
             .sort({ timestamp: -1 })  // Mới nhất trước
-            .limit(limit);
+            .limit(limit + 1)
+            .lean();
 
-        // Đánh dấu đã đọc
-        await Message.updateMany(
-            { sender: partnerId, recipient: currentUserId, read: false },
-            { read: true }
-        );
+        const hasMore  = rows.length > limit;
+        const messages = rows.slice(0, limit).reverse(); // Cũ → mới cho frontend render
 
-        // Trả về theo thứ tự cũ → mới cho frontend render
-        res.json({
-            messages: messages.reverse(),
-            hasMore: messages.length === limit,
-        });
+        // Chỉ đánh dấu đã đọc ở trang đầu (không có before);
+        // cuộn lên xem tin cũ không cần ghi DB lại.
+        if (!before) {
+            await Message.updateMany(
+                { sender: partnerId, recipient: currentUserId, read: false },
+                { read: true }
+            );
+        }
+
+        res.json({ messages, hasMore });
     } catch (err) {
         logger.error({ event: 'get_chat_history_error', error: err.message });
         res.status(500).json({ message: "Lỗi server" });

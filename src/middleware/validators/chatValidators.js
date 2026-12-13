@@ -1,7 +1,7 @@
 // src/middleware/validators/chatValidators.js
 // Validators cho /api/chat/* và /api/groups/* endpoints.
 
-const { body, param } = require('express-validator');
+const { body, param, query } = require('express-validator');
 const { handleValidationErrors } = require('./common');
 
 /** targetId: MongoDB ObjectId — dùng cho block, unblock, unfriend */
@@ -36,6 +36,12 @@ const reactionValidation = [
 
 /** GET /api/chat/history/:partnerId */
 const partnerIdValidation = [
+    query('before')
+        .optional()
+        .isISO8601().withMessage('before phải là thời điểm ISO 8601'),
+    query('limit')
+        .optional()
+        .isInt({ min: 1, max: 100 }).withMessage('limit phải là số nguyên 1–100'),
     param('partnerId').isMongoId().withMessage('partnerId không hợp lệ'),
     handleValidationErrors,
 ];
