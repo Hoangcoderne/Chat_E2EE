@@ -126,7 +126,7 @@ export function LoginPage() {
             required
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            placeholder="minhhoang"
+            placeholder="test1"
             className="w-full h-10 rounded-lg border border-hairline-strong bg-surface px-3 text-sm text-ink placeholder:text-ink-muted transition-[border-color,box-shadow] duration-150 ease-[var(--ease-out-expo)] focus:outline-none focus:border-ink/40 focus:ring-2 focus:ring-brass/20"
           />
         </div>
@@ -141,7 +141,7 @@ export function LoginPage() {
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Nhập mật khẩu"
+            placeholder="Test111@"
           />
         </div>
 

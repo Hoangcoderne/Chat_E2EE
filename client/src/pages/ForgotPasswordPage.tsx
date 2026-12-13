@@ -178,15 +178,13 @@ export function ForgotPasswordPage() {
           return (
             <li key={item.num} className="space-y-1.5">
               <div
-                className={`h-1 rounded-sm transition-colors duration-200 ${
-                  isDone ? 'bg-positive' : isCurrent ? 'bg-brass' : 'bg-raised'
-                }`}
+                className={`h-1 rounded-sm transition-colors duration-200 ${isDone ? 'bg-positive' : isCurrent ? 'bg-brass' : 'bg-raised'
+                  }`}
               />
               <div className="flex items-center gap-1.5 text-xs">
                 <span
-                  className={`font-mono tabular-nums ${
-                    isDone ? 'text-positive' : isCurrent ? 'text-brass font-medium' : 'text-ink-muted'
-                  }`}
+                  className={`font-mono tabular-nums ${isDone ? 'text-positive' : isCurrent ? 'text-brass font-medium' : 'text-ink-muted'
+                    }`}
                 >
                   0{item.num}
                 </span>
@@ -221,7 +219,7 @@ export function ForgotPasswordPage() {
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="minhhoang"
+              placeholder="test1"
               className="w-full h-10 rounded-lg border border-hairline-strong bg-surface px-3 text-sm text-ink placeholder:text-ink-muted transition-[border-color,box-shadow] duration-150 ease-[var(--ease-out-expo)] focus:outline-none focus:border-ink/40 focus:ring-2 focus:ring-brass/20"
             />
           </div>

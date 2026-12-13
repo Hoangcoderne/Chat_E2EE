@@ -322,7 +322,7 @@ export function RegisterPage() {
             required
             value={username}
             onChange={(e) => setUsername(e.target.value)}
-            placeholder="minhhoang"
+            placeholder="tên đăng nhập"
             className="w-full h-10 rounded-lg border border-hairline-strong bg-surface px-3 text-sm text-ink placeholder:text-ink-muted transition-[border-color,box-shadow] duration-150 ease-[var(--ease-out-expo)] focus:outline-none focus:border-ink/40 focus:ring-2 focus:ring-brass/20"
           />
           {username.length > 0 && (
