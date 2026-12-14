@@ -1,8 +1,11 @@
 # SecureChat — End-to-End Encrypted Messaging System
 
 ![Node.js](https://img.shields.io/badge/Node.js-18+-339933?logo=node.js&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-5.8-3178C6?logo=typescript&logoColor=white)
 ![MongoDB](https://img.shields.io/badge/MongoDB-6.0+-47A248?logo=mongodb&logoColor=white)
-![Tests](https://img.shields.io/badge/Tests-213%20passed-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-463%20passed-brightgreen)
+![Coverage](https://img.shields.io/badge/Coverage-91.5%25-brightgreen)
 ![Security](https://img.shields.io/badge/E2EE-Zero--Knowledge-blueviolet)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 
@@ -63,7 +66,7 @@
 - **Message Reactions** — Toggle emoji reactions (👍❤️😂😮😢😡) on any message; synced real-time to all parties
 - **Forward Messages** — Forward to multiple friends or groups simultaneously; content is re-encrypted per recipient
 - **Delete Messages** — Sender can permanently delete a message for all parties in real-time
-- **Paginated Chat History** — Cursor-based pagination (50 messages/page) for both DM and group chats
+- **Paginated Chat History** — Cursor-based infinite scroll (50 messages/page) with `$lte` millisecond-boundary deduplication, `limit + 1` lookahead, and ESR compound index `{ sender, recipient, timestamp }` (no in-memory sort)
 
 ### Authentication & Security
 - **Zero-Knowledge Authentication** — Server stores only bcrypt hashes; never sees raw passwords or private keys
@@ -104,7 +107,8 @@
 - **Rate Limiting** — 5 failed login attempts per 15 min; 3 password reset attempts per hour; 5 registrations per hour
 - **Socket.io Rate Limiting** — Max 10 connections per IP per 30 seconds to prevent reconnect-based DDoS
 - **Socket Payload Validation** — All socket events validated for type, size (max 64KB encrypted content), and format
-- **Input Validation** — Server-side validation on all auth and chat endpoints via `express-validator`
+- **Input Validation** — Server-side validation on all auth, chat, and group endpoints via `express-validator`
+- **Database Index Tooling** — Dedicated scripts to ensure schema indexes (`npm run db:indexes`) and benchmark chat history query plans (`npm run db:explain-history`)
 - **Security Headers** — `helmet` enforces CSP (no `unsafe-inline`), X-Frame-Options, HSTS, and more
 - **CORS Middleware** — Configured with credentials support for cross-origin deployments
 - **HTTPS Enforcement** — Automatic HTTP→HTTPS redirect in production
@@ -119,15 +123,15 @@
 
 | Layer | Technology |
 |---|---|
-| Frontend | HTML5, CSS3, Vanilla JavaScript (ES6 Modules) |
-| Cryptography | Web Crypto API — ECDH P-256, ECDSA P-256, AES-GCM, PBKDF2 |
-| Backend | Node.js, Express.js |
-| Real-time | Socket.io (WebSockets) |
-| Database | MongoDB, Mongoose |
-| Auth | JWT (jsonwebtoken), bcryptjs, HttpOnly Cookies |
-| Security | helmet, cors, express-rate-limit, express-validator |
+| Frontend | React 19, TypeScript 5, Vite 6, Tailwind CSS v4, Zustand, React Router v7, Lucide React |
+| Cryptography | Web Crypto API — ECDH P-256, ECDSA P-256, AES-GCM 256, PBKDF2-SHA256 |
+| Backend | Node.js 18+, Express 5 |
+| Real-time | Socket.io 4 (WebSockets) |
+| Database | MongoDB, Mongoose 9 |
+| Auth | JWT (`jsonwebtoken`), `bcryptjs`, HttpOnly Cookies |
+| Security | `helmet`, `cors`, `express-rate-limit`, `express-validator` |
 | Logging | Winston |
-| Testing | Jest, Supertest |
+| Testing | Jest 30, Supertest, Node.js Web Crypto API |
 
 ---
 
@@ -353,7 +357,14 @@ CHAT_E2EE/
 ├── package.json
 │
 ├── docs/
+│   ├── E2EE_Key_Flow.md                  # Key lifecycle & protocol documentation
+│   ├── ERD.md                            # Entity-relationship diagram
+│   ├── system_architecture_report.md     # Architecture overview
 │   └── screenshots/                      # Demo screenshots
+│
+├── scripts/
+│   ├── ensure-indexes.js                 # Ensure all Mongoose schema indexes exist (`npm run db:indexes`)
+│   └── explain-chat-history.js           # Benchmark DM history ESR index vs COLLSCAN (`npm run db:explain-history`)
 │
 ├── src/                                  # Backend (Node.js / Express)
 │   ├── app.js                            # Express: middleware, CORS, CSP, health check, routes
@@ -408,64 +419,82 @@ CHAT_E2EE/
 │   │   ├── onlineUsers.js                # Encapsulated presence module (replaces global Map)
 │   │   └── socketValidator.js            # Socket payload validation helper + schemas
 │   │
-│   └── __tests__/                        # Test suite — 210 tests, 9 suites
+│   └── __tests__/                        # Test suite — 463 tests, 23 suites
 │       ├── unit/
-│       │   ├── crypto.test.js            # 23 tests — hashToken, bcrypt, generateRefreshToken
-│       │   ├── authMiddleware.test.js     # 9 tests — JWT valid/expired/invalid/missing
-│       │   ├── validators.test.js        # 26 tests — all validation rules end-to-end
-│       │   ├── keyManager.test.js        # 36 tests — all Web Crypto API
+│       │   ├── crypto.test.js            # hashToken, bcrypt, generateRefreshToken
+│       │   ├── authMiddleware.test.js    # JWT valid/expired/invalid/missing
+│       │   ├── validators.test.js        # auth, chat & group validation rules
+│       │   ├── keyManager.test.js        # Real client/src/lib/crypto/keyManager.ts (Web Crypto API)
+│       │   ├── groupCrypto.test.js       # Real client/src/lib/crypto/groupCrypto.ts
+│       │   ├── historyPagination.test.js # Real client/src/lib/historyPagination.js
+│       │   ├── messageIndexes.test.js    # ESR & unread compound indexes
+│       │   ├── onlineUsers.test.js       # Multi-device presence tracking
+│       │   ├── socketValidator.test.js   # Socket payload schema & size validation
+│       │   ├── services.test.js          # authService & groupService helpers
+│       │   ├── requestLogger.test.js     # HTTP request logging & static skip
+│       │   ├── rateLimiter.test.js       # Rate limit thresholds & 429 responses
 │       │   └── socket/
-|       |       ├── presenceHandler.test.js  # 15 tests — join_user, disconnect, typing indicators
-|       |       ├── messageHandler.test.js   # 22 tests — send_message, mark_read, broadcast events
-|       |       ├── friendHandler.test.js    # 13 tests — friend requests, accept, notification clear
-|       |       └── groupHandler.test.js     # 26 tests — join_groups membership filter, send_group_message, reactions
+│       │       ├── socketIndex.test.js      # Socket JWT auth & connection rate limit
+│       │       ├── presenceHandler.test.js  # join_user, disconnect, typing indicators
+│       │       ├── messageHandler.test.js   # send_message, mark_read, broadcast events
+│       │       ├── friendHandler.test.js    # friend requests, accept, notification clear
+│       │       └── groupHandler.test.js     # join_groups membership filter, send_group_message, reactions
 │       ├── integration/
-│       │   ├── authController.test.js     # 28 tests — register, login, refresh rotation, recovery
-│       │   ├── chatController.test.js     # 28 tests — paginated history, contacts, friendship gate, IDOR, reactions
-│       │   └── groupController.test.js    # 29 tests — createGroup, member ops, reactions, seen
+│       │   ├── authController.test.js    # checkUsername, register, login, refresh rotation, recovery
+│       │   ├── chatController.test.js    # paginated history, contacts, requests, notifications, IDOR
+│       │   └── groupController.test.js   # createGroup, getGroups, history, info, member ops, reactions
 │       ├── api/
-│       │   ├── auth.routes.test.js       # 29 tests — full pipeline: route → validator → controller
-│       │   ├── chat.routes.test.js       # 19 tests — authMiddleware on every route, IDOR check
-│       │   └── group.routes.test.js      # 23 tests — routing + auth guard on all endpoints
+│       │   ├── auth.routes.test.js       # route → validator → controller
+│       │   ├── chat.routes.test.js       # authMiddleware + validation on every chat route
+│       │   └── group.routes.test.js      # authMiddleware + validation on every group route
 │       └── helpers/
-│           ├── db.js                     # Test DB helper (stub)
-|           ├── fixtures.js               # Factory functions for fake users, tokens, groups        
-│           └── browserGlobals.js         # Polyfills window.crypto / btoa / atob for Node.js test env
+│           ├── fixtures.js               # Factory functions for fake users & tokens
+│           └── loadClientTs.js           # Isolated TS sandbox loader for client crypto tests
 │
-└── public/                               # Frontend (Vanilla JS ES Modules)
+└── client/                               # Frontend SPA (React 19 + TypeScript + Vite + Tailwind CSS v4)
     ├── index.html
-    ├── login.html
-    ├── register.html
-    ├── forgot-password.html
-    ├── styles/                           # Modular CSS (split from single main.css)
-    │   ├── base.css                      # Body reset, layout, utilities
-    │   ├── auth.css                      # Login, register, forgot-password, recovery key panel
-    │   ├── sidebar.css                   # Sidebar, contacts, tabs, profile, menus
-    │   ├── chat.css                      # Chat area, messages, emoji, reactions, reply
-    │   ├── modal.css                     # All modal dialogs, member lists
-    │   └── responsive.css                # Mobile breakpoints (≤768px)
-    └── js/
-        ├── app.js                        # Entry point: init, DOM event listeners only (~120 lines)
-        ├── state.js                      # Single source of truth for all client-side state
-        ├── utils.js                      # authFetch, logout, loadKeyFromDB, formatTime
-        ├── api.js                        # All HTTP API calls: loadContacts, loadChatHistory, loadGroups
-        ├── actions.js                    # User actions: sendMessage, deleteMessage, toggleReaction, forward
-        ├── login.js
-        ├── register.js
-        ├── forgot-password.js
-        ├── password-toggle.js            # Hold-to-reveal password toggle (SVG eye icon)
-        ├── crypto/
-        │   ├── key-manager.js            # All Web Crypto API operations (ECDH, ECDSA, AES-GCM, PBKDF2)
-        │   └── groupCrypto.js            # Group key: encryptForMember, decryptGroupKey, getGroupKey
-        ├── socket/
-        │   ├── dmSocket.js               # DM + friend + presence socket event handlers
-        │   └── groupSocket.js            # Group socket event handlers
-        └── ui/
-            ├── dom.js                    # Centralized DOM element references
-            ├── messageUI.js              # appendMessage, reactions, emoji picker, reply bar, seen
-            ├── contactUI.js              # renderContactItem, badges, notification popup, block
-            ├── groupUI.js                # renderGroupItem, openGroupChat, create/manage modals
-            └── forwardModal.js           # Forward message modal
+    ├── package.json
+    ├── vite.config.ts                    # Dev server (:5173) with API & Socket.io proxy to :3000
+    ├── tsconfig.json
+    └── src/
+        ├── main.tsx                      # React entry point
+        ├── App.tsx                       # Router setup (/, /login, /register, /forgot-password)
+        ├── styles/
+        │   └── index.css                 # Tailwind CSS v4 theme & layout styles
+        ├── types/
+        │   └── chat.ts                   # Shared TypeScript interfaces
+        ├── store/
+        │   └── useChatStore.ts           # Zustand global store (chats, groups, sockets, E2EE actions)
+        ├── pages/
+        │   ├── LoginPage.tsx             # Zero-knowledge login & key unwrapping
+        │   ├── RegisterPage.tsx          # Keypair + recovery key generation & registration
+        │   ├── ForgotPasswordPage.tsx    # Recovery-key password reset flow
+        │   └── ChatPage.tsx              # Main responsive messaging workspace
+        ├── components/
+        │   ├── AuthLayout.tsx            # Shared auth screen shell
+        │   ├── Avatar.tsx                # User & group initials avatar
+        │   ├── PasswordInput.tsx         # Password input with visibility toggle
+        │   ├── PasswordStrengthMeter.tsx # Password strength indicator
+        │   ├── RecoveryKeyPlate.tsx      # Recovery key display & copy/download plate
+        │   ├── SealedEnvelopeIllustration.tsx
+        │   ├── SealGlyph.tsx
+        │   └── chat/
+        │       ├── Sidebar.tsx           # Contacts, groups, unread badges, friend requests
+        │       ├── ChatHeader.tsx        # Active DM/group header, status & actions
+        │       ├── MessageStream.tsx     # Infinite-scroll message list & dividers
+        │       ├── MessageRow.tsx        # Bubble, reply quote, reactions, seen chips, signature state
+        │       ├── MessageComposer.tsx   # Input, reply preview, typing indicator triggers
+        │       ├── Modals.tsx            # Create/manage group, add friend, forward message modals
+        │       └── ToastRegion.tsx       # Toast notifications
+        └── lib/
+            ├── auth.ts                   # In-memory access token, authFetch auto-refresh, IndexedDB key store
+            ├── socket.ts                 # Authenticated Socket.io client wrapper
+            ├── notifications.ts          # Browser & in-app notification helpers
+            ├── historyPagination.js      # Cursor-based DM infinite scroll state machine (shared with Jest)
+            ├── historyPagination.d.ts    # TypeScript declarations for historyPagination.js
+            └── crypto/
+                ├── keyManager.ts         # Web Crypto API (PBKDF2, ECDH P-256, ECDSA P-256, AES-GCM, Recovery Key)
+                └── groupCrypto.ts        # Group key wrapping/unwrapping & in-memory cache
 ```
 
 ---
@@ -480,19 +509,41 @@ CHAT_E2EE/
 ```bash
 # 1. Clone the repository
 git clone https://github.com/Hoangcoderne/Chat_E2EE.git
-cd chat_e2ee
+cd Chat_E2EE
 
-# 2. Install dependencies
+# 2. Install backend and frontend dependencies
 npm install
+npm run install:client
 
 # 3. Create .env file
 cp .env.example .env
 # Fill in: MONGO_URI, SESSION_SECRET, FRONTEND_URL
 
-# 4. Start the server
-npm run dev      # development (nodemon)
-npm start        # production
+# 4. (Optional) Ensure MongoDB indexes are created
+npm run db:indexes
+
+# 5a. Run in development (2 terminals: Express API on :3000 + Vite SPA on :5173)
+npm run dev
+npm run dev:client
+
+# 5b. Or build frontend bundle and run production server on :3000
+npm run build:client
+npm start
 ```
+
+> **Note:** In development, Vite (`http://localhost:5173`) automatically proxies `/api`, `/socket.io`, and `/health` to the backend at `http://localhost:3000`. In production, Express serves the built SPA directly from `client/dist`.
+
+### Useful Scripts
+
+| Command | Description |
+|---|---|
+| `npm run dev` | Start backend with `nodemon` on `PORT` (default `3000`) |
+| `npm run dev:client` | Start React + Vite dev server on `http://localhost:5173` |
+| `npm run build:client` | Type-check and build production frontend into `client/dist` |
+| `npm start` | Start backend server (serves API + `client/dist`) |
+| `npm run db:indexes` | Create missing Mongoose schema indexes & report index diffs |
+| `npm run db:explain-history` | Benchmark DM history query plan (`IXSCAN` vs `COLLSCAN`) on a separate bench DB |
+| `npm --prefix client run typecheck` | Run TypeScript type check (`tsc --noEmit`) for the client |
 
 ### `.env.example`
 
@@ -578,38 +629,43 @@ LOG_LEVEL=info
 
 ## Running Tests
 
-The test suite covers **325 tests across 14 suites** on 3 levels: Unit, Integration, and API.
+The test suite covers **463 tests across 23 suites** on 3 levels: Unit, Integration, and API, achieving **91.54% statement / 92.23% branch / 99.10% function / 91.45% line coverage**.
 
 ```bash
 # Run all tests
 npm test
 
 # Run by level
-npm run test:unit         # crypto, authMiddleware, validators
+npm run test:unit         # backend utils/middleware/services, socket handlers, client crypto & pagination
 npm run test:integration  # authController, chatController, groupController
 npm run test:api          # auth routes, chat routes, group routes
 
 # With coverage report
 npm run test:coverage
+
+# Frontend TypeScript check
+npm --prefix client run typecheck
 ```
 
 ### Test coverage breakdown
 
 | Level | Suites | Tests | What is covered |
 |---|---|---|---|
-| Unit | 3 | 58 | `crypto.js` helpers, JWT middleware branches, all validator rules |
-| Unit — Socket | 4 | 76 | presenceHandler, messageHandler, friendHandler, groupHandler |
-| Unit — Crypto | 1 | 36 | All Web Crypto API operations in `key-manager.js` |
-| Integration | 3 | 84 | Controller logic + IDOR + friendship gate + security invariants |
-| API | 3 | 71 | Full request pipeline: route → validator → authMiddleware → controller |
-| **Total** | **14** | **325** | |
+| Unit (Backend, Socket & Client Crypto) | 17 | 257 | `crypto`, `authMiddleware`, `validators`, `onlineUsers`, `socketValidator`, `services`, `requestLogger`, `rateLimiter`, `messageIndexes`, all 5 socket modules, real `keyManager.ts`, `groupCrypto.ts`, `historyPagination.js` |
+| Integration | 3 | 117 | Controller logic (`authController`, `chatController`, `groupController`) + IDOR + friendship gate + security invariants |
+| API | 3 | 89 | Full request pipeline: route → authMiddleware → validator (`400 VALIDATION_ERROR`) → controller |
+| **Total** | **23** | **463** | **91.54% Stmts \| 92.23% Branch \| 99.10% Funcs \| 91.45% Lines** |
 
 Key security assertions verified by tests:
 - `authKeyHash` and `recoveryKeyHash` are always bcrypt-hashed before saving (never stored as plaintext)
 - `refreshToken` is stored in DB as SHA-256 hash only (plaintext lives only in the HttpOnly cookie)
 - **Refresh token rotation**: old token is revoked, new cookie is issued on each refresh
 - After password reset, **all** active refresh tokens are revoked (`revoked: true`)
-- IDOR: `deleteMessage` returns 403 when called by the recipient instead of the sender
+- **Domain separation** in real `client/src/lib/crypto/keyManager.ts`: derived `authKey` bytes cannot decrypt ciphertexts created with `encryptionKey`
+- **Group key E2EE** in real `client/src/lib/crypto/groupCrypto.ts`: per-member ECDH wrapping, admin re-encryption for new members, and rejection of unauthorized private keys
+- **Socket.io security**: JWT authentication middleware, per-IP connection rate limiting (10 attempts / 30s), payload size/type validation (64KB limit), and group membership verification
+- **HTTP rate limiting & validation**: `429` enforcement on login/reset limiters and `400 VALIDATION_ERROR` rejection across auth, chat, and group routes
+- IDOR: `deleteMessage` returns 403 when called by the recipient instead of the sender; `getChatHistory` enforces friendship privacy gate (`403` for non-friends)
 - `userId` in every protected endpoint comes from the verified JWT, never from request body
 - Anti-enumeration: salt endpoint returns 200 for non-existent users, login returns unified 401
 

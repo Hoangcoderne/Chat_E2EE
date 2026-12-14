@@ -27,11 +27,61 @@ function mkRes() {
   };
   return res;
 }
-function mkReq(body = {}, cookies = {}, query = {}) {
-  return { body, cookies, query, user: null };
+function mkReq(body = {}, cookies = {}, query = {}, params = {}) {
+  return { body, cookies, query, params, user: null };
 }
 
 beforeEach(() => jest.clearAllMocks());
+
+// ════════════════════════════════════════════════════════════════════════════
+describe('authController.checkUsername()', () => {
+  test('username đã tồn tại → { exists: true }', async () => {
+    User.findOne.mockReturnValue({
+      lean: jest.fn().mockResolvedValue({ _id: 'uid_existing' }),
+    });
+
+    const req = mkReq({}, {}, {}, { username: 'alice' });
+    const res = mkRes();
+    await authController.checkUsername(req, res);
+
+    expect(User.findOne).toHaveBeenCalledWith({ username: 'alice' }, '_id');
+    expect(res._status).toBeNull();
+    expect(res._body).toEqual({ exists: true });
+  });
+
+  test('username chưa tồn tại → { exists: false }', async () => {
+    User.findOne.mockReturnValue({
+      lean: jest.fn().mockResolvedValue(null),
+    });
+
+    const req = mkReq({}, {}, {}, { username: 'brandnew' });
+    const res = mkRes();
+    await authController.checkUsername(req, res);
+
+    expect(res._body).toEqual({ exists: false });
+  });
+
+  test('username ngắn hơn 3 ký tự → { exists: false }, không query DB', async () => {
+    const req = mkReq({}, {}, {}, { username: 'ab' });
+    const res = mkRes();
+    await authController.checkUsername(req, res);
+
+    expect(User.findOne).not.toHaveBeenCalled();
+    expect(res._body).toEqual({ exists: false });
+  });
+
+  test('lỗi DB → 500', async () => {
+    User.findOne.mockReturnValue({
+      lean: jest.fn().mockRejectedValue(new Error('DB down')),
+    });
+
+    const req = mkReq({}, {}, {}, { username: 'alice' });
+    const res = mkRes();
+    await authController.checkUsername(req, res);
+
+    expect(res._status).toBe(500);
+  });
+});
 
 // ════════════════════════════════════════════════════════════════════════════
 describe('authController.register()', () => {
@@ -279,6 +329,20 @@ describe('authController.refreshToken()', () => {
 
     expect(res._status).toBe(401);
   });
+
+  test('user của token không còn tồn tại → 401', async () => {
+    RefreshToken.findOne = jest.fn().mockResolvedValue({
+      userId: 'deleted_uid',
+      revoked: false,
+      expiresAt: new Date(Date.now() + 9999999),
+    });
+    User.findById = jest.fn().mockResolvedValue(null);
+
+    const req = mkReq({}, { refreshToken: 'validtoken' }); const res = mkRes();
+    await authController.refreshToken(req, res);
+
+    expect(res._status).toBe(401);
+  });
 });
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -396,5 +460,15 @@ describe('authController.resetPassword()', () => {
 
     expect(res._status).toBe(400);
     expect(User.findByIdAndUpdate).not.toHaveBeenCalled();
+  });
+
+  test('username không tồn tại → 404', async () => {
+    User.findOne.mockResolvedValue(null);
+
+    const req = mkReq({ username: 'ghost', recoveryKey: DEFAULT_RECOV_KEY, ...newCreds });
+    const res = mkRes();
+    await authController.resetPassword(req, res);
+
+    expect(res._status).toBe(404);
   });
 });

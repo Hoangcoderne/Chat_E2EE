@@ -384,12 +384,12 @@ describe('groupHandler — broadcast_group_member_added', () => {
 
 // ════════════════════════════════════════════════════════════════════════
 describe('groupHandler — broadcast_group_member_removed', () => {
-    test('emit group_member_removed tới group room + group_kicked tới member bị xóa', () => {
+    test('emit group_member_removed tới group room + group_kicked tới member bị xóa', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket();
 
         groupHandler(io, socket);
-        socket._trigger('broadcast_group_member_removed', {
+        await socket._trigger('broadcast_group_member_removed', {
             groupId:       VALID_GROUP_ID,
             removedUserId: 'uid_bob',
             removedName:   'bob',
@@ -404,12 +404,12 @@ describe('groupHandler — broadcast_group_member_removed', () => {
         });
     });
 
-    test('socket không có userId → bỏ qua', () => {
+    test('socket không có userId → bỏ qua', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket({ userId: null });
 
         groupHandler(io, socket);
-        socket._trigger('broadcast_group_member_removed', {
+        await socket._trigger('broadcast_group_member_removed', {
             groupId: VALID_GROUP_ID, removedUserId: 'uid_bob', removedName: 'bob',
         });
 
@@ -419,12 +419,12 @@ describe('groupHandler — broadcast_group_member_removed', () => {
 
 // ════════════════════════════════════════════════════════════════════════
 describe('groupHandler — broadcast_delete_group_message', () => {
-    test('emit message_deleted tới group room (dùng socket.to, không gồm sender)', () => {
+    test('emit message_deleted tới group room (dùng socket.to, không gồm sender)', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket();
 
         groupHandler(io, socket);
-        socket._trigger('broadcast_delete_group_message', {
+        await socket._trigger('broadcast_delete_group_message', {
             groupId:   VALID_GROUP_ID,
             messageId: 'msg_del_001',
         });
@@ -435,12 +435,12 @@ describe('groupHandler — broadcast_delete_group_message', () => {
         });
     });
 
-    test('socket không có userId → bỏ qua', () => {
+    test('socket không có userId → bỏ qua', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket({ userId: null });
 
         groupHandler(io, socket);
-        socket._trigger('broadcast_delete_group_message', {
+        await socket._trigger('broadcast_delete_group_message', {
             groupId: VALID_GROUP_ID, messageId: 'msg_001',
         });
 
@@ -450,13 +450,13 @@ describe('groupHandler — broadcast_delete_group_message', () => {
 
 // ════════════════════════════════════════════════════════════════════════
 describe('groupHandler — broadcast_group_reaction', () => {
-    test('emit reaction_updated tới group room', () => {
+    test('emit reaction_updated tới group room', async () => {
         const io       = createIoWithCapture();
         const socket   = createMockSocket();
         const reactions = [{ emoji: '❤️', userId: 'uid_alice' }];
 
         groupHandler(io, socket);
-        socket._trigger('broadcast_group_reaction', {
+        await socket._trigger('broadcast_group_reaction', {
             groupId:   VALID_GROUP_ID,
             messageId: 'msg_react',
             reactions,
@@ -469,12 +469,12 @@ describe('groupHandler — broadcast_group_reaction', () => {
         });
     });
 
-    test('socket không có userId → bỏ qua', () => {
+    test('socket không có userId → bỏ qua', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket({ userId: null });
 
         groupHandler(io, socket);
-        socket._trigger('broadcast_group_reaction', {
+        await socket._trigger('broadcast_group_reaction', {
             groupId: VALID_GROUP_ID, messageId: 'm1', reactions: [],
         });
 
@@ -484,12 +484,12 @@ describe('groupHandler — broadcast_group_reaction', () => {
 
 // ════════════════════════════════════════════════════════════════════════
 describe('groupHandler — broadcast_group_left', () => {
-    test('emit group_member_removed tới group room + socket leave room', () => {
+    test('emit group_member_removed tới group room + socket leave room', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket();
 
         groupHandler(io, socket);
-        socket._trigger('broadcast_group_left', {
+        await socket._trigger('broadcast_group_left', {
             groupId:     VALID_GROUP_ID,
             leavingName: 'alice',
         });
@@ -503,12 +503,12 @@ describe('groupHandler — broadcast_group_left', () => {
         expect(socket.leave).toHaveBeenCalledWith('group:' + VALID_GROUP_ID);
     });
 
-    test('socket không có userId → bỏ qua', () => {
+    test('socket không có userId → bỏ qua', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket({ userId: null });
 
         groupHandler(io, socket);
-        socket._trigger('broadcast_group_left', { groupId: VALID_GROUP_ID, leavingName: 'alice' });
+        await socket._trigger('broadcast_group_left', { groupId: VALID_GROUP_ID, leavingName: 'alice' });
 
         expect(socket._toEmitter.emit).not.toHaveBeenCalled();
         expect(socket.leave).not.toHaveBeenCalled();

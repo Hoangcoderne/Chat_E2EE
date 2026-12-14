@@ -1,361 +1,271 @@
 // src/__tests__/unit/keyManager.test.js
-//
-// Tests cho các thuật toán cryptography của public/js/crypto/key-manager.js.
-//
-// key-manager.js là ES module dùng browser-only globals (window.crypto, window.btoa).
-// Jest chạy trong môi trường Node.js CommonJS nên không thể import trực tiếp.
-// File này verify cùng thuật toán và tham số bằng Node.js WebCrypto API (Node 18+),
-// vốn tuân theo cùng W3C Web Cryptography API specification với trình duyệt.
-//
-// Mỗi describe block tương ứng một hàm hoặc nhóm hàm trong key-manager.js.
+// Unit tests chạy trực tiếp trên mã nguồn thật: client/src/lib/crypto/keyManager.ts
+// Dùng loadClientTs (TypeScript transpile + VM sandbox với Node WebCrypto) nên mọi
+// thay đổi hoặc regression trong keyManager.ts đều được phát hiện trực tiếp.
 
 'use strict';
 
+const path = require('path');
 const { webcrypto } = require('node:crypto');
-const { subtle }    = webcrypto;
+const { loadClientTs } = require('../helpers/loadClientTs');
+
+const KEY_MANAGER_PATH = path.resolve(__dirname, '../../../client/src/lib/crypto/keyManager.ts');
+const keyManager = loadClientTs(KEY_MANAGER_PATH);
+
+const {
+    arrayBufferToBase64,
+    base64ToArrayBuffer,
+    deriveKeysFromPassword,
+    generateKeyPair,
+    exportAndEncryptPrivateKey,
+    decryptAndImportPrivateKey,
+    decryptAndImportSigningKey,
+    exportPublicKey,
+    importPublicKey,
+    deriveSharedSecret,
+    encryptMessage,
+    decryptMessage,
+    generateRecoveryKey,
+    importRecoveryKey,
+    importRecoveryKeyFromRaw,
+    generateSigningKeyPair,
+    signMessage,
+    verifySignature,
+    exportSigningPublicKey,
+    importSigningPublicKey,
+} = keyManager;
 
 // ════════════════════════════════════════════════════════════════════════════
-// Helpers tương đương hàm trong key-manager.js
-// (dùng Buffer thay vì window.btoa / window.atob cho môi trường Node.js)
-// ════════════════════════════════════════════════════════════════════════════
-
-function buf2b64(buffer) {
-    const bytes = new Uint8Array(buffer);
-    let bin = '';
-    for (let i = 0; i < bytes.byteLength; i++) bin += String.fromCharCode(bytes[i]);
-    return Buffer.from(bin, 'binary').toString('base64');
-}
-
-function b642buf(base64) {
-    const bin   = Buffer.from(base64, 'base64').toString('binary');
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return bytes.buffer;
-}
-
-// deriveKeysFromPassword — PBKDF2 600k iterations với domain separation
-async function deriveKeys(password, saltBytes) {
-    const enc         = new TextEncoder();
-    const keyMaterial = await subtle.importKey(
-        'raw', enc.encode(password), { name: 'PBKDF2' }, false, ['deriveBits', 'deriveKey']
-    );
-    const encSalt  = new Uint8Array([...saltBytes, ...enc.encode('encrypt')]);
-    const authSalt = new Uint8Array([...saltBytes, ...enc.encode('auth')]);
-
-    const encryptionKey = await subtle.deriveKey(
-        { name: 'PBKDF2', salt: encSalt, iterations: 600000, hash: 'SHA-256' },
-        keyMaterial,
-        { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
-    );
-    const authBits = await subtle.deriveBits(
-        { name: 'PBKDF2', salt: authSalt, iterations: 600000, hash: 'SHA-256' },
-        keyMaterial, 256
-    );
-    return { encryptionKey, authKey: buf2b64(authBits) };
-}
-
-// ECDH helpers
-async function ecdhKeyPair() {
-    return subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey', 'deriveBits']);
-}
-
-async function sharedSecret(privateKey, publicKey) {
-    const bits = await subtle.deriveBits({ name: 'ECDH', public: publicKey }, privateKey, 256);
-    return subtle.importKey('raw', bits, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
-}
-
-// AES-GCM helpers
-async function aesEncrypt(plaintext, key) {
-    const iv   = webcrypto.getRandomValues(new Uint8Array(12));
-    const data = await subtle.encrypt(
-        { name: 'AES-GCM', iv }, key, new TextEncoder().encode(plaintext)
-    );
-    return { iv: buf2b64(iv), ciphertext: buf2b64(data) };
-}
-
-async function aesDecrypt({ iv, ciphertext }, key) {
-    const buf = await subtle.decrypt(
-        { name: 'AES-GCM', iv: b642buf(iv) }, key, b642buf(ciphertext)
-    );
-    return new TextDecoder().decode(buf);
-}
-
-// Private key wrapping — tương đương exportAndEncryptPrivateKey / decryptAndImportPrivateKey
-async function wrapPrivateKey(privateKey, wrappingKey) {
-    const pkcs8 = await subtle.exportKey('pkcs8', privateKey);
-    const iv    = webcrypto.getRandomValues(new Uint8Array(12));
-    const data  = await subtle.encrypt({ name: 'AES-GCM', iv }, wrappingKey, pkcs8);
-    return { iv: buf2b64(iv), data: buf2b64(data) };
-}
-
-async function unwrapPrivateKey(wrapped, wrappingKey) {
-    const decrypted = await subtle.decrypt(
-        { name: 'AES-GCM', iv: b642buf(wrapped.iv) }, wrappingKey, b642buf(wrapped.data)
-    );
-    return subtle.importKey('pkcs8', decrypted, { name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveKey', 'deriveBits']);
-}
-
-// Recovery key — tương đương generateRecoveryKey / importRecoveryKey
-function generateRecoveryKey() {
-    const raw     = webcrypto.getRandomValues(new Uint8Array(32));
-    const hex     = Array.from(raw).map(b => b.toString(16).padStart(2, '0')).join('');
-    const display = hex.match(/.{1,8}/g).join('-').toUpperCase();
-    return { raw, display };
-}
-
-async function importRecoveryKey(display) {
-    const hex   = display.replace(/-/g, '').toLowerCase();
-    const bytes = new Uint8Array(hex.match(/.{2}/g).map(b => parseInt(b, 16)));
-    return subtle.importKey('raw', bytes, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
-}
-
-// ECDSA helpers — tương đương generateSigningKeyPair / signMessage / verifySignature
-async function ecdsaKeyPair() {
-    return subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-}
-
-async function ecdsaSign(text, privateKey) {
-    const sig = await subtle.sign(
-        { name: 'ECDSA', hash: 'SHA-256' }, privateKey, new TextEncoder().encode(text)
-    );
-    return buf2b64(sig);
-}
-
-async function ecdsaVerify(text, sigBase64, publicKey) {
-    try {
-        return await subtle.verify(
-            { name: 'ECDSA', hash: 'SHA-256' },
-            publicKey, b642buf(sigBase64), new TextEncoder().encode(text)
-        );
-    } catch { return false; }
-}
-
-// ════════════════════════════════════════════════════════════════════════════
-
-describe('key-manager.js — arrayBufferToBase64 / base64ToArrayBuffer', () => {
-
-    test('round-trip: ArrayBuffer → Base64 → ArrayBuffer khớp nhau', () => {
-        const original  = webcrypto.getRandomValues(new Uint8Array(32));
-        const b64       = buf2b64(original.buffer);
-        const restored  = new Uint8Array(b642buf(b64));
+describe('keyManager.ts — arrayBufferToBase64 / base64ToArrayBuffer', () => {
+    test('round-trip ArrayBuffer → Base64 → ArrayBuffer khớp nhau', () => {
+        const original = webcrypto.getRandomValues(new Uint8Array(32));
+        const b64      = arrayBufferToBase64(original.buffer);
+        const restored = new Uint8Array(base64ToArrayBuffer(b64));
         expect(restored).toEqual(original);
     });
 
-    test('output là chuỗi Base64 hợp lệ (không phải hex)', () => {
-        const buf = webcrypto.getRandomValues(new Uint8Array(16));
-        const b64 = buf2b64(buf.buffer);
+    test('chấp nhận trực tiếp Uint8Array đầu vào', () => {
+        const original = webcrypto.getRandomValues(new Uint8Array(16));
+        const b64      = arrayBufferToBase64(original);
         expect(b64).toMatch(/^[A-Za-z0-9+/]+=*$/);
-    });
-
-    test('16 bytes → Base64 dài 24 ký tự', () => {
-        const buf = webcrypto.getRandomValues(new Uint8Array(16));
-        expect(buf2b64(buf.buffer).length).toBe(24);
+        expect(b64.length).toBe(24);
+        expect(new Uint8Array(base64ToArrayBuffer(b64))).toEqual(original);
     });
 
     test('hai input khác nhau → Base64 khác nhau', () => {
-        const a = buf2b64(new Uint8Array([1, 2, 3]).buffer);
-        const b = buf2b64(new Uint8Array([4, 5, 6]).buffer);
+        const a = arrayBufferToBase64(new Uint8Array([1, 2, 3]));
+        const b = arrayBufferToBase64(new Uint8Array([4, 5, 6]));
         expect(a).not.toBe(b);
     });
 });
 
-// ────────────────────────────────────────────────────────────────────────────
+// ════════════════════════════════════════════════════════════════════════════
+describe('keyManager.ts — deriveKeysFromPassword (PBKDF2 600k, SHA-256, domain separation)', () => {
+    const SALT_1 = webcrypto.getRandomValues(new Uint8Array(16));
+    const SALT_2 = webcrypto.getRandomValues(new Uint8Array(16));
 
-describe('key-manager.js — deriveKeysFromPassword (PBKDF2, 600k iterations, SHA-256)', () => {
+    let derivedA1;
+    let derivedA1Repeat;
+    let derivedB1;
+    let derivedA2;
 
-    const SALT = webcrypto.getRandomValues(new Uint8Array(16));
-
-    test('cùng password + salt → cùng authKey (deterministic)', async () => {
-        const r1 = await deriveKeys('MyPass123!', SALT);
-        const r2 = await deriveKeys('MyPass123!', SALT);
-        expect(r1.authKey).toBe(r2.authKey);
+    // Derive trước trong beforeAll để tránh lặp PBKDF2 600k không cần thiết
+    beforeAll(async () => {
+        derivedA1       = await deriveKeysFromPassword('MyPass123!', SALT_1);
+        derivedA1Repeat = await deriveKeysFromPassword('MyPass123!', SALT_1.buffer);
+        derivedB1       = await deriveKeysFromPassword('OtherPass456!', SALT_1);
+        derivedA2       = await deriveKeysFromPassword('MyPass123!', SALT_2);
     }, 35000);
 
-    test('authKey là Base64 của 256-bit (44 ký tự)', async () => {
-        const { authKey } = await deriveKeys('MyPass123!', SALT);
-        expect(typeof authKey).toBe('string');
-        expect(authKey.length).toBe(44);
-    }, 35000);
+    test('cùng password + salt (Uint8Array hoặc ArrayBuffer) → cùng authKey (deterministic)', () => {
+        expect(derivedA1.authKey).toBe(derivedA1Repeat.authKey);
+    });
 
-    test('encryptionKey là CryptoKey AES-GCM dùng được', async () => {
-        const { encryptionKey } = await deriveKeys('MyPass123!', SALT);
-        expect(encryptionKey.type).toBe('secret');
-        // Verify dùng được bằng cách encrypt/decrypt thực
-        const enc = await aesEncrypt('test payload', encryptionKey);
-        const dec = await aesDecrypt(enc, encryptionKey);
+    test('authKey là Base64 của 256-bit (44 ký tự)', () => {
+        expect(typeof derivedA1.authKey).toBe('string');
+        expect(derivedA1.authKey).toMatch(/^[A-Za-z0-9+/]{43}=$/);
+        expect(derivedA1.authKey.length).toBe(44);
+    });
+
+    test('encryptionKey là CryptoKey AES-GCM hoạt động nhất quán khi derive lại', async () => {
+        expect(derivedA1.encryptionKey.type).toBe('secret');
+        const enc = await encryptMessage('test payload', derivedA1.encryptionKey);
+        const dec = await decryptMessage(enc, derivedA1Repeat.encryptionKey);
         expect(dec).toBe('test payload');
-    }, 35000);
+    });
 
-    test('domain separation: authSalt ≠ encSalt → authKey ≠ encryptionKey bits', async () => {
-        // authKey được derive với salt+'auth', encryptionKey với salt+'encrypt'
-        // Nếu không có domain separation, cùng password+salt sẽ cho cùng key material
-        // Kiểm tra gián tiếp: authKey (Base64) không phải là key AES encrypt được với encKey
-        const r1 = await deriveKeys('Pass!1A', SALT);
-        const r2 = await deriveKeys('Pass!1A', SALT);
-        expect(r1.authKey).toBe(r2.authKey); // deterministic
-        // encryptionKey với cùng password+salt → encrypt/decrypt phải nhất quán
-        const enc = await aesEncrypt('domain-sep', r1.encryptionKey);
-        const dec = await aesDecrypt(enc, r2.encryptionKey);
-        expect(dec).toBe('domain-sep');
-    }, 35000);
+    test('domain separation thật: authKey bits ≠ encryptionKey (không thể dùng authKey để decrypt)', async () => {
+        // Nếu không có domain separation ('auth' vs 'encrypt'), authKey bytes sẽ trùng encryptionKey
+        const authAsAesKey = await webcrypto.subtle.importKey(
+            'raw',
+            base64ToArrayBuffer(derivedA1.authKey),
+            { name: 'AES-GCM' },
+            false,
+            ['encrypt', 'decrypt']
+        );
+        const enc = await encryptMessage('secret-domain-check', derivedA1.encryptionKey);
+        await expect(decryptMessage(enc, authAsAesKey)).rejects.toThrow();
+    });
 
-    test('password khác nhau → authKey khác nhau', async () => {
-        const r1 = await deriveKeys('Password1!', SALT);
-        const r2 = await deriveKeys('Password2!', SALT);
-        expect(r1.authKey).not.toBe(r2.authKey);
-    }, 35000);
+    test('password khác nhau → authKey khác nhau và encryptionKey không decrypt chéo được', async () => {
+        expect(derivedA1.authKey).not.toBe(derivedB1.authKey);
+        const enc = await encryptMessage('secret data', derivedA1.encryptionKey);
+        await expect(decryptMessage(enc, derivedB1.encryptionKey)).rejects.toThrow();
+    });
 
-    test('salt khác nhau → authKey khác nhau', async () => {
-        const salt2 = webcrypto.getRandomValues(new Uint8Array(16));
-        const r1    = await deriveKeys('SamePass!1', SALT);
-        const r2    = await deriveKeys('SamePass!1', salt2);
-        expect(r1.authKey).not.toBe(r2.authKey);
-    }, 35000);
-
-    test('encryptionKey từ password A không decrypt được ciphertext của password B', async () => {
-        const salt  = webcrypto.getRandomValues(new Uint8Array(16));
-        const r1    = await deriveKeys('PassA!1', salt);
-        const r2    = await deriveKeys('PassB!2', salt);
-        const enc   = await aesEncrypt('secret data', r1.encryptionKey);
-        await expect(aesDecrypt(enc, r2.encryptionKey)).rejects.toThrow();
-    }, 35000);
+    test('salt khác nhau → authKey khác nhau', () => {
+        expect(derivedA1.authKey).not.toBe(derivedA2.authKey);
+    });
 });
 
-// ────────────────────────────────────────────────────────────────────────────
-
-describe('key-manager.js — ECDH key exchange (P-256)', () => {
-
+// ════════════════════════════════════════════════════════════════════════════
+describe('keyManager.ts — ECDH key exchange (P-256)', () => {
     test('generateKeyPair tạo CryptoKeyPair ECDH hợp lệ', async () => {
-        const kp = await ecdhKeyPair();
+        const kp = await generateKeyPair();
         expect(kp.publicKey.type).toBe('public');
         expect(kp.privateKey.type).toBe('private');
     });
 
-    test('ECDH: A và B derive cùng shared secret (tính đối xứng)', async () => {
-        const kpA = await ecdhKeyPair();
-        const kpB = await ecdhKeyPair();
-        const sAB = await sharedSecret(kpA.privateKey, kpB.publicKey);
-        const sBA = await sharedSecret(kpB.privateKey, kpA.publicKey);
-        // Verify bằng cross-decrypt
-        const enc = await aesEncrypt('e2ee test', sAB);
-        const dec = await aesDecrypt(enc, sBA);
+    test('A và B derive cùng shared secret (tính đối xứng)', async () => {
+        const kpA = await generateKeyPair();
+        const kpB = await generateKeyPair();
+        const sAB = await deriveSharedSecret(kpA.privateKey, kpB.publicKey);
+        const sBA = await deriveSharedSecret(kpB.privateKey, kpA.publicKey);
+        const enc = await encryptMessage('e2ee test', sAB);
+        const dec = await decryptMessage(enc, sBA);
         expect(dec).toBe('e2ee test');
     });
 
-    test('shared secret A↔B ≠ shared secret A↔C (khóa khác nhau)', async () => {
-        const kpA = await ecdhKeyPair();
-        const kpB = await ecdhKeyPair();
-        const kpC = await ecdhKeyPair();
-        const sAB = await sharedSecret(kpA.privateKey, kpB.publicKey);
-        const sAC = await sharedSecret(kpA.privateKey, kpC.publicKey);
-        const enc = await aesEncrypt('confidential', sAB);
-        await expect(aesDecrypt(enc, sAC)).rejects.toThrow();
+    test('shared secret A↔B ≠ shared secret A↔C', async () => {
+        const kpA = await generateKeyPair();
+        const kpB = await generateKeyPair();
+        const kpC = await generateKeyPair();
+        const sAB = await deriveSharedSecret(kpA.privateKey, kpB.publicKey);
+        const sAC = await deriveSharedSecret(kpA.privateKey, kpC.publicKey);
+        const enc = await encryptMessage('confidential', sAB);
+        await expect(decryptMessage(enc, sAC)).rejects.toThrow();
     });
 
     test('exportPublicKey + importPublicKey: round-trip SPKI Base64', async () => {
-        const kp       = await ecdhKeyPair();
-        const exported = await subtle.exportKey('spki', kp.publicKey);
-        const b64      = buf2b64(exported);
-        const imported = await subtle.importKey(
-            'spki', b642buf(b64), { name: 'ECDH', namedCurve: 'P-256' }, true, []
-        );
+        const kp       = await generateKeyPair();
+        const b64      = await exportPublicKey(kp.publicKey);
+        const imported = await importPublicKey(b64);
         expect(imported.type).toBe('public');
-        // Verify import đúng: derive shared secret với imported key phải cho cùng kết quả
-        const kpB    = await ecdhKeyPair();
-        const s1     = await sharedSecret(kpB.privateKey, kp.publicKey);
-        const s2     = await sharedSecret(kpB.privateKey, imported);
-        const enc    = await aesEncrypt('public key test', s1);
-        const dec    = await aesDecrypt(enc, s2);
-        expect(dec).toBe('public key test');
+
+        const kpB = await generateKeyPair();
+        const s1  = await deriveSharedSecret(kpB.privateKey, kp.publicKey);
+        const s2  = await deriveSharedSecret(kpB.privateKey, imported);
+        const enc = await encryptMessage('public key test', s1);
+        expect(await decryptMessage(enc, s2)).toBe('public key test');
     });
 });
 
-// ────────────────────────────────────────────────────────────────────────────
-
-describe('key-manager.js — AES-GCM encryptMessage / decryptMessage', () => {
-
+// ════════════════════════════════════════════════════════════════════════════
+describe('keyManager.ts — AES-GCM encryptMessage / decryptMessage', () => {
     let sharedKey;
+
     beforeAll(async () => {
-        const kpA = await ecdhKeyPair();
-        const kpB = await ecdhKeyPair();
-        sharedKey = await sharedSecret(kpA.privateKey, kpB.publicKey);
+        const kpA = await generateKeyPair();
+        const kpB = await generateKeyPair();
+        sharedKey = await deriveSharedSecret(kpA.privateKey, kpB.publicKey);
     });
 
-    test('round-trip: encrypt → decrypt trả về plaintext gốc', async () => {
-        const enc = await aesEncrypt('Tin nhắn bí mật 🔒', sharedKey);
-        const dec = await aesDecrypt(enc, sharedKey);
-        expect(dec).toBe('Tin nhắn bí mật 🔒');
+    test('round-trip: encrypt → decrypt trả về plaintext gốc (có Unicode/emoji)', async () => {
+        const enc = await encryptMessage('Tin nhắn bí mật 🔒', sharedKey);
+        expect(await decryptMessage(enc, sharedKey)).toBe('Tin nhắn bí mật 🔒');
     });
 
-    test('mỗi lần encrypt tạo IV ngẫu nhiên khác nhau', async () => {
-        const e1 = await aesEncrypt('same', sharedKey);
-        const e2 = await aesEncrypt('same', sharedKey);
+    test('mỗi lần encrypt tạo IV ngẫu nhiên khác nhau → ciphertext khác nhau', async () => {
+        const e1 = await encryptMessage('same', sharedKey);
+        const e2 = await encryptMessage('same', sharedKey);
         expect(e1.iv).not.toBe(e2.iv);
         expect(e1.ciphertext).not.toBe(e2.ciphertext);
     });
 
-    test('decrypt với key sai → throw (AES-GCM authentication failure)', async () => {
-        const wrongKey = await subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-        const enc = await aesEncrypt('private', sharedKey);
-        await expect(aesDecrypt(enc, wrongKey)).rejects.toThrow();
+    test('decrypt với key sai → throw (AES-GCM auth failure)', async () => {
+        const wrongKey = await webcrypto.subtle.generateKey(
+            { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']
+        );
+        const enc = await encryptMessage('private', sharedKey);
+        await expect(decryptMessage(enc, wrongKey)).rejects.toThrow();
     });
 
     test('ciphertext bị tamper → decrypt throw', async () => {
-        const enc       = await aesEncrypt('important', sharedKey);
+        const enc       = await encryptMessage('important', sharedKey);
         const corrupted = { ...enc, ciphertext: enc.ciphertext.slice(0, -4) + 'XXXX' };
-        await expect(aesDecrypt(corrupted, sharedKey)).rejects.toThrow();
+        await expect(decryptMessage(corrupted, sharedKey)).rejects.toThrow();
     });
 
-    test('chuỗi dài 5000 ký tự round-trip thành công', async () => {
+    test('chuỗi dài 5000+ ký tự round-trip thành công', async () => {
         const long = '🔒 Bảo mật '.repeat(500);
-        const enc  = await aesEncrypt(long, sharedKey);
-        const dec  = await aesDecrypt(enc, sharedKey);
-        expect(dec).toBe(long);
+        const enc  = await encryptMessage(long, sharedKey);
+        expect(await decryptMessage(enc, sharedKey)).toBe(long);
     });
 });
 
-// ────────────────────────────────────────────────────────────────────────────
+// ════════════════════════════════════════════════════════════════════════════
+describe('keyManager.ts — Private key wrapping (ECDH & ECDSA)', () => {
+    let wrapKey1;
+    let wrapKey2;
 
-describe('key-manager.js — exportAndEncryptPrivateKey / decryptAndImportPrivateKey', () => {
+    beforeAll(async () => {
+        wrapKey1 = await importRecoveryKeyFromRaw(webcrypto.getRandomValues(new Uint8Array(32)));
+        wrapKey2 = await importRecoveryKeyFromRaw(webcrypto.getRandomValues(new Uint8Array(32)));
+    });
 
-    test('wrap → unwrap → cùng shared secret với original private key', async () => {
-        const kpA = await ecdhKeyPair();
-        const kpB = await ecdhKeyPair();
-        const salt = webcrypto.getRandomValues(new Uint8Array(16));
-        const { encryptionKey } = await deriveKeys('WrapPass!1', salt);
+    test('ECDH wrap → unwrap → derive cùng shared secret (mặc định extractable=false)', async () => {
+        const kpA = await generateKeyPair();
+        const kpB = await generateKeyPair();
 
-        const wrapped   = await wrapPrivateKey(kpA.privateKey, encryptionKey);
-        const unwrapped = await unwrapPrivateKey(wrapped, encryptionKey);
+        const wrapped   = await exportAndEncryptPrivateKey(kpA.privateKey, wrapKey1);
+        const unwrapped = await decryptAndImportPrivateKey(wrapped.data, wrapped.iv, wrapKey1);
 
-        const s1  = await sharedSecret(kpA.privateKey, kpB.publicKey);
-        const s2  = await sharedSecret(unwrapped, kpB.publicKey);
-        const enc = await aesEncrypt('wrap round-trip', s1);
-        const dec = await aesDecrypt(enc, s2);
-        expect(dec).toBe('wrap round-trip');
-    }, 35000);
+        expect(unwrapped.extractable).toBe(false);
+        const s1  = await deriveSharedSecret(kpA.privateKey, kpB.publicKey);
+        const s2  = await deriveSharedSecret(unwrapped, kpB.publicKey);
+        const enc = await encryptMessage('wrap round-trip', s1);
+        expect(await decryptMessage(enc, s2)).toBe('wrap round-trip');
+    });
 
-    test('unwrap với encryptionKey sai → throw', async () => {
-        const kp   = await ecdhKeyPair();
-        const s1   = webcrypto.getRandomValues(new Uint8Array(16));
-        const s2   = webcrypto.getRandomValues(new Uint8Array(16));
-        const { encryptionKey: k1 } = await deriveKeys('Pass1!A', s1);
-        const { encryptionKey: k2 } = await deriveKeys('Pass2!B', s2);
-        const wrapped = await wrapPrivateKey(kp.privateKey, k1);
-        await expect(unwrapPrivateKey(wrapped, k2)).rejects.toThrow();
-    }, 35000);
+    test('ECDH unwrap với extractable=true cho phép re-export (flow reset password)', async () => {
+        const kpA       = await generateKeyPair();
+        const wrapped   = await exportAndEncryptPrivateKey(kpA.privateKey, wrapKey1);
+        const unwrapped = await decryptAndImportPrivateKey(wrapped.data, wrapped.iv, wrapKey1, true);
+
+        expect(unwrapped.extractable).toBe(true);
+        const rewrapped = await exportAndEncryptPrivateKey(unwrapped, wrapKey2);
+        expect(rewrapped.iv).toBeTruthy();
+        expect(rewrapped.data).toBeTruthy();
+    });
+
+    test('ECDH unwrap với wrappingKey sai → throw', async () => {
+        const kp      = await generateKeyPair();
+        const wrapped = await exportAndEncryptPrivateKey(kp.privateKey, wrapKey1);
+        await expect(decryptAndImportPrivateKey(wrapped.data, wrapped.iv, wrapKey2)).rejects.toThrow();
+    });
+
+    test('ECDSA signing key wrap → decryptAndImportSigningKey → ký & verify khớp nhau', async () => {
+        const signKp    = await generateSigningKeyPair();
+        const wrapped   = await exportAndEncryptPrivateKey(signKp.privateKey, wrapKey1);
+        const unwrapped = await decryptAndImportSigningKey(wrapped.data, wrapped.iv, wrapKey1);
+
+        expect(unwrapped.extractable).toBe(false);
+        const sig = await signMessage('signed after unwrap', unwrapped);
+        expect(await verifySignature('signed after unwrap', sig, signKp.publicKey)).toBe(true);
+    });
+
+    test('ECDSA unwrap với wrappingKey sai → throw', async () => {
+        const signKp  = await generateSigningKeyPair();
+        const wrapped = await exportAndEncryptPrivateKey(signKp.privateKey, wrapKey1);
+        await expect(decryptAndImportSigningKey(wrapped.data, wrapped.iv, wrapKey2)).rejects.toThrow();
+    });
 });
 
-// ────────────────────────────────────────────────────────────────────────────
-
-describe('key-manager.js — generateRecoveryKey / importRecoveryKey', () => {
-
-    test('format display: 8 nhóm 8 ký tự HEX in hoa, ngăn cách bởi -', () => {
-        const { display } = generateRecoveryKey();
+// ════════════════════════════════════════════════════════════════════════════
+describe('keyManager.ts — generateRecoveryKey / importRecoveryKey / importRecoveryKeyFromRaw', () => {
+    test('format display: 8 nhóm 8 ký tự HEX in hoa, raw = 32 bytes', () => {
+        const { raw, display } = generateRecoveryKey();
         expect(display).toMatch(/^[A-F0-9]{8}(-[A-F0-9]{8}){7}$/);
-    });
-
-    test('raw = 32 bytes (256-bit entropy)', () => {
-        const { raw } = generateRecoveryKey();
         expect(raw.length).toBe(32);
     });
 
@@ -365,90 +275,90 @@ describe('key-manager.js — generateRecoveryKey / importRecoveryKey', () => {
         expect(k1.display).not.toBe(k2.display);
     });
 
-    test('importRecoveryKey(display) → CryptoKey có thể dùng encrypt/decrypt', async () => {
-        const { display } = generateRecoveryKey();
-        const key = await importRecoveryKey(display);
-        expect(key.type).toBe('secret');
-        const enc = await aesEncrypt('recovery key test 🔑', key);
-        const dec = await aesDecrypt(enc, key);
-        expect(dec).toBe('recovery key test 🔑');
+    test('importRecoveryKey(display) khớp hoàn toàn với importRecoveryKeyFromRaw(raw)', async () => {
+        const { raw, display } = generateRecoveryKey();
+        const kFromDisplay = await importRecoveryKey(display);
+        const kFromRaw     = await importRecoveryKeyFromRaw(raw);
+
+        const enc = await encryptMessage('recovery key match 🔑', kFromRaw);
+        expect(await decryptMessage(enc, kFromDisplay)).toBe('recovery key match 🔑');
     });
 
-    test('cùng display → cùng key material (deterministic import)', async () => {
-        const { display } = generateRecoveryKey();
-        const k1 = await importRecoveryKey(display);
-        const k2 = await importRecoveryKey(display);
-        // Cùng IV + cùng key → cùng ciphertext
-        const iv   = webcrypto.getRandomValues(new Uint8Array(12));
-        const data = new TextEncoder().encode('deterministic');
-        const c1   = buf2b64(await subtle.encrypt({ name: 'AES-GCM', iv }, k1, data));
-        const c2   = buf2b64(await subtle.encrypt({ name: 'AES-GCM', iv }, k2, data));
-        expect(c1).toBe(c2);
+    test('importRecoveryKey chấp nhận chữ thường và khoảng trắng hai đầu', async () => {
+        const { raw, display } = generateRecoveryKey();
+        const kFromLower = await importRecoveryKey(`  ${display.toLowerCase()}  `);
+        const kFromRaw   = await importRecoveryKeyFromRaw(raw);
+
+        const enc = await encryptMessage('lowercase recovery', kFromRaw);
+        expect(await decryptMessage(enc, kFromLower)).toBe('lowercase recovery');
+    });
+
+    test('importRecoveryKey với định dạng sai → throw lỗi rõ ràng', async () => {
+        await expect(importRecoveryKey('INVALID-KEY')).rejects.toThrow('Khoá khôi phục không đúng định dạng');
+        await expect(
+            importRecoveryKey('ZZZZZZZZ-00000000-00000000-00000000-00000000-00000000-00000000-00000000')
+        ).rejects.toThrow('Khoá khôi phục không đúng định dạng');
     });
 
     test('recovery key sai → không thể decrypt private key', async () => {
         const k1  = await importRecoveryKey(generateRecoveryKey().display);
         const k2  = await importRecoveryKey(generateRecoveryKey().display);
-        const kp  = await ecdhKeyPair();
-        const enc = await wrapPrivateKey(kp.privateKey, k1);
-        await expect(unwrapPrivateKey(enc, k2)).rejects.toThrow();
+        const kp  = await generateKeyPair();
+        const enc = await exportAndEncryptPrivateKey(kp.privateKey, k1);
+        await expect(decryptAndImportPrivateKey(enc.data, enc.iv, k2)).rejects.toThrow();
     });
 });
 
-// ────────────────────────────────────────────────────────────────────────────
-
-describe('key-manager.js — ECDSA signMessage / verifySignature (P-256, SHA-256)', () => {
-
+// ════════════════════════════════════════════════════════════════════════════
+describe('keyManager.ts — ECDSA signMessage / verifySignature (P-256, SHA-256)', () => {
     let kp;
-    beforeAll(async () => { kp = await ecdsaKeyPair(); });
+    beforeAll(async () => { kp = await generateSigningKeyPair(); });
 
     test('generateSigningKeyPair tạo ra ECDSA P-256 keypair', async () => {
-        const pair = await ecdsaKeyPair();
+        const pair = await generateSigningKeyPair();
         expect(pair.privateKey.type).toBe('private');
         expect(pair.publicKey.type).toBe('public');
     });
 
     test('verify chữ ký hợp lệ → true', async () => {
         const msg = 'Tin nhắn cần xác thực 🔏';
-        const sig = await ecdsaSign(msg, kp.privateKey);
-        expect(await ecdsaVerify(msg, sig, kp.publicKey)).toBe(true);
+        const sig = await signMessage(msg, kp.privateKey);
+        expect(await verifySignature(msg, sig, kp.publicKey)).toBe(true);
     });
 
     test('verify message bị tamper → false', async () => {
-        const sig = await ecdsaSign('original', kp.privateKey);
-        expect(await ecdsaVerify('tampered', sig, kp.publicKey)).toBe(false);
+        const sig = await signMessage('original', kp.privateKey);
+        expect(await verifySignature('tampered', sig, kp.publicKey)).toBe(false);
     });
 
     test('verify với public key sai → false', async () => {
-        const wrongKp = await ecdsaKeyPair();
-        const sig     = await ecdsaSign('hello', kp.privateKey);
-        expect(await ecdsaVerify('hello', sig, wrongKp.publicKey)).toBe(false);
+        const wrongKp = await generateSigningKeyPair();
+        const sig     = await signMessage('hello', kp.privateKey);
+        expect(await verifySignature('hello', sig, wrongKp.publicKey)).toBe(false);
     });
 
     test('signature bị corrupt → false (không throw)', async () => {
-        const sig       = await ecdsaSign('test', kp.privateKey);
+        const errSpy    = jest.spyOn(console, 'error').mockImplementation(() => {});
+        const sig       = await signMessage('test', kp.privateKey);
         const corrupted = sig.slice(0, -4) + 'AAAA';
-        expect(await ecdsaVerify('test', corrupted, kp.publicKey)).toBe(false);
+        expect(await verifySignature('test', corrupted, kp.publicKey)).toBe(false);
+        expect(await verifySignature('test', '%%%not-base64%%%', kp.publicKey)).toBe(false);
+        errSpy.mockRestore();
     });
 
-    test('chuỗi rỗng: sign + verify thành công', async () => {
-        const sig = await ecdsaSign('', kp.privateKey);
-        expect(await ecdsaVerify('', sig, kp.publicKey)).toBe(true);
-    });
+    test('chuỗi rỗng & chuỗi unicode dài: sign + verify thành công', async () => {
+        const emptySig = await signMessage('', kp.privateKey);
+        expect(await verifySignature('', emptySig, kp.publicKey)).toBe(true);
 
-    test('chuỗi unicode dài (1000 chars): sign + verify thành công', async () => {
-        const msg = '🔒 Bảo mật đầu cuối '.repeat(50);
-        const sig = await ecdsaSign(msg, kp.privateKey);
-        expect(await ecdsaVerify(msg, sig, kp.publicKey)).toBe(true);
+        const longMsg = '🔒 Bảo mật đầu cuối '.repeat(50);
+        const longSig = await signMessage(longMsg, kp.privateKey);
+        expect(await verifySignature(longMsg, longSig, kp.publicKey)).toBe(true);
     });
 
     test('exportSigningPublicKey + importSigningPublicKey: round-trip SPKI Base64', async () => {
-        const exported = await subtle.exportKey('spki', kp.publicKey);
-        const b64      = buf2b64(exported);
-        const imported = await subtle.importKey(
-            'spki', b642buf(b64), { name: 'ECDSA', namedCurve: 'P-256' }, true, ['verify']
-        );
-        const sig = await ecdsaSign('import test', kp.privateKey);
-        expect(await ecdsaVerify('import test', sig, imported)).toBe(true);
+        const b64      = await exportSigningPublicKey(kp.publicKey);
+        const imported = await importSigningPublicKey(b64);
+        const sig      = await signMessage('import test', kp.privateKey);
+        expect(await verifySignature('import test', sig, imported)).toBe(true);
     });
 });

@@ -319,12 +319,12 @@ describe('messageHandler — mark_read', () => {
 
 // ════════════════════════════════════════════════════════════════════════
 describe('messageHandler — broadcast_delete_message', () => {
-    test('emit message_deleted tới recipient và sync sender', () => {
+    test('emit message_deleted tới recipient và sync sender', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket();
 
         messageHandler(io, socket);
-        socket._trigger('broadcast_delete_message', {
+        await socket._trigger('broadcast_delete_message', {
             messageId:   'msg_xyz',
             recipientId: 'uid_bob',
         });
@@ -338,12 +338,12 @@ describe('messageHandler — broadcast_delete_message', () => {
         );
     });
 
-    test('socket không có userId → bỏ qua', () => {
+    test('socket không có userId → bỏ qua', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket({ userId: null });
 
         messageHandler(io, socket);
-        socket._trigger('broadcast_delete_message', { messageId: 'm1', recipientId: 'uid_bob' });
+        await socket._trigger('broadcast_delete_message', { messageId: 'm1', recipientId: 'uid_bob' });
 
         expect(io.to).not.toHaveBeenCalled();
     });
@@ -351,13 +351,13 @@ describe('messageHandler — broadcast_delete_message', () => {
 
 // ════════════════════════════════════════════════════════════════════════
 describe('messageHandler — broadcast_reaction', () => {
-    test('emit reaction_updated tới partner và sync sender', () => {
+    test('emit reaction_updated tới partner và sync sender', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket();
         const reactions = [{ emoji: '👍', userId: 'uid_alice' }];
 
         messageHandler(io, socket);
-        socket._trigger('broadcast_reaction', {
+        await socket._trigger('broadcast_reaction', {
             messageId: 'msg_001',
             reactions,
             partnerId: 'uid_bob',
@@ -371,12 +371,12 @@ describe('messageHandler — broadcast_reaction', () => {
         });
     });
 
-    test('socket không có userId → bỏ qua', () => {
+    test('socket không có userId → bỏ qua', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket({ userId: null });
 
         messageHandler(io, socket);
-        socket._trigger('broadcast_reaction', { messageId: 'm1', reactions: [], partnerId: 'uid_bob' });
+        await socket._trigger('broadcast_reaction', { messageId: 'm1', reactions: [], partnerId: 'uid_bob' });
 
         expect(io.to).not.toHaveBeenCalled();
     });
@@ -384,12 +384,12 @@ describe('messageHandler — broadcast_reaction', () => {
 
 // ════════════════════════════════════════════════════════════════════════
 describe('messageHandler — notify_block / notify_unblock / notify_unfriend', () => {
-    test('notify_block: emit you_have_been_blocked tới target', () => {
+    test('notify_block: emit you_have_been_blocked tới target', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket();
 
         messageHandler(io, socket);
-        socket._trigger('notify_block', { targetId: 'uid_bob' });
+        await socket._trigger('notify_block', { targetId: 'uid_bob' });
 
         expect(socket.to).toHaveBeenCalledWith('uid_bob');
         expect(socket._toEmitter.emit).toHaveBeenCalledWith('you_have_been_blocked', {
@@ -397,12 +397,12 @@ describe('messageHandler — notify_block / notify_unblock / notify_unfriend', (
         });
     });
 
-    test('notify_unblock: emit you_have_been_unblocked tới target', () => {
+    test('notify_unblock: emit you_have_been_unblocked tới target', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket();
 
         messageHandler(io, socket);
-        socket._trigger('notify_unblock', { targetId: 'uid_bob' });
+        await socket._trigger('notify_unblock', { targetId: 'uid_bob' });
 
         expect(socket.to).toHaveBeenCalledWith('uid_bob');
         expect(socket._toEmitter.emit).toHaveBeenCalledWith('you_have_been_unblocked', {
@@ -410,12 +410,12 @@ describe('messageHandler — notify_block / notify_unblock / notify_unfriend', (
         });
     });
 
-    test('notify_unfriend: emit you_have_been_unfriended tới target', () => {
+    test('notify_unfriend: emit you_have_been_unfriended tới target', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket();
 
         messageHandler(io, socket);
-        socket._trigger('notify_unfriend', { targetId: 'uid_bob' });
+        await socket._trigger('notify_unfriend', { targetId: 'uid_bob' });
 
         expect(socket.to).toHaveBeenCalledWith('uid_bob');
         expect(socket._toEmitter.emit).toHaveBeenCalledWith('you_have_been_unfriended', {
@@ -423,12 +423,12 @@ describe('messageHandler — notify_block / notify_unblock / notify_unfriend', (
         });
     });
 
-    test('notify_block: userId null → bỏ qua', () => {
+    test('notify_block: userId null → bỏ qua', async () => {
         const io     = createIoWithCapture();
         const socket = createMockSocket({ userId: null });
 
         messageHandler(io, socket);
-        socket._trigger('notify_block', { targetId: 'uid_bob' });
+        await socket._trigger('notify_block', { targetId: 'uid_bob' });
 
         expect(socket._toEmitter.emit).not.toHaveBeenCalled();
     });

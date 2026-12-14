@@ -55,6 +55,18 @@ const VALID_REGISTER = {
 beforeEach(() => jest.clearAllMocks());
 
 // ════════════════════════════════════════════════════════════════════════
+describe('GET /api/auth/check-username/:username', () => {
+  test('truyền username param → 200, controller được gọi với đúng param', async () => {
+    const res = await request(app).get('/api/auth/check-username/alice_test');
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ exists: false });
+    expect(authController.checkUsername).toHaveBeenCalledTimes(1);
+    const reqArg = authController.checkUsername.mock.calls[0][0];
+    expect(reqArg.params.username).toBe('alice_test');
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════
 describe('POST /api/auth/register — validation pipeline', () => {
   test('payload hợp lệ đầy đủ → 201, controller được gọi', async () => {
     const res = await request(app).post('/api/auth/register').send(VALID_REGISTER);

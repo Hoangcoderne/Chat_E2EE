@@ -143,6 +143,15 @@ describe('GET /api/chat/history/:partnerId', () => {
     expect(res.body.errors.map(e => e.field)).toContain(field);
     expect(chatController.getChatHistory).not.toHaveBeenCalled();
   });
+
+  test('partnerId không phải ObjectId → 400 VALIDATION_ERROR, controller không được gọi', async () => {
+    const res = await request(app)
+      .get('/api/chat/history/not-an-object-id')
+      .set('Authorization', `Bearer ${makeToken()}`);
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(chatController.getChatHistory).not.toHaveBeenCalled();
+  });
 });
 
 // ════════════════════════════════════════════════════════════════════════
@@ -182,6 +191,16 @@ describe('POST /api/chat/unfriend', () => {
     expect(res.status).toBe(401);
     expect(chatController.unfriend).not.toHaveBeenCalled();
   });
+
+  test('targetId không phải ObjectId → 400 VALIDATION_ERROR, controller không được gọi', async () => {
+    const res = await request(app)
+      .post('/api/chat/unfriend')
+      .set('Authorization', `Bearer ${makeToken()}`)
+      .send({ targetId: 'invalid-id' });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(chatController.unfriend).not.toHaveBeenCalled();
+  });
 });
 
 describe('POST /api/chat/block', () => {
@@ -198,6 +217,16 @@ describe('POST /api/chat/block', () => {
     const res = await request(app).post('/api/chat/block').send({ targetId: 'x' });
     expect(res.status).toBe(401);
   });
+
+  test('thiếu targetId → 400 VALIDATION_ERROR', async () => {
+    const res = await request(app)
+      .post('/api/chat/block')
+      .set('Authorization', `Bearer ${makeToken()}`)
+      .send({});
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(chatController.blockUser).not.toHaveBeenCalled();
+  });
 });
 
 describe('POST /api/chat/unblock', () => {
@@ -208,6 +237,15 @@ describe('POST /api/chat/unblock', () => {
       .send({ targetId: '507f1f77bcf86cd799439011' });
     expect(res.status).toBe(200);
     expect(chatController.unblockUser).toHaveBeenCalledTimes(1);
+  });
+
+  test('targetId sai định dạng → 400 VALIDATION_ERROR', async () => {
+    const res = await request(app)
+      .post('/api/chat/unblock')
+      .set('Authorization', `Bearer ${makeToken()}`)
+      .send({ targetId: 'bad-id' });
+    expect(res.status).toBe(400);
+    expect(chatController.unblockUser).not.toHaveBeenCalled();
   });
 });
 
@@ -229,6 +267,16 @@ describe('POST /api/chat/message/delete', () => {
     expect(res.status).toBe(401);
     expect(chatController.deleteMessage).not.toHaveBeenCalled();
   });
+
+  test('messageId không phải ObjectId → 400 VALIDATION_ERROR', async () => {
+    const res = await request(app)
+      .post('/api/chat/message/delete')
+      .set('Authorization', `Bearer ${makeToken()}`)
+      .send({ messageId: 'not-an-id' });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(chatController.deleteMessage).not.toHaveBeenCalled();
+  });
 });
 
 // ════════════════════════════════════════════════════════════════════════
@@ -247,5 +295,15 @@ describe('POST /api/chat/message/reaction', () => {
       .post('/api/chat/message/reaction')
       .send({ messageId: '507f1f77bcf86cd799439011', emoji: '👍' });
     expect(res.status).toBe(401);
+  });
+
+  test('emoji không trong whitelist → 400 VALIDATION_ERROR, controller không được gọi', async () => {
+    const res = await request(app)
+      .post('/api/chat/message/reaction')
+      .set('Authorization', `Bearer ${makeToken()}`)
+      .send({ messageId: '507f1f77bcf86cd799439011', emoji: '🤡' });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(chatController.toggleReaction).not.toHaveBeenCalled();
   });
 });

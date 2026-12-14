@@ -27,10 +27,8 @@ function mkReq(body = {}, params = {}, userId = 'uid_alice', query = {}) {
 }
 
 // ── Helpers tạo fake objects ──────────────────────────────────────────────
-function fakeId(str) {
-  // trả về object có toString() → string, để isMember/isAdmin check hoạt động
-  const id = new mongoose.Types.ObjectId();
-  return id;
+function fakeId() {
+  return new mongoose.Types.ObjectId();
 }
 
 function fakeGroup(creatorId, memberIds = [], overrides = {}) {
@@ -82,21 +80,22 @@ describe('groupController.getMemberKeys()', () => {
     expect(res._status).toBe(400);
   });
 
-  test('chỉ trả fields publicKey, không tiết lộ privateKey hay authKeyHash', async () => {
-    User.find.mockReturnValue({
-      select: jest.fn().mockResolvedValue([
-        { _id: fakeId(), username: 'alice', publicKey: 'pk=', signingPublicKey: 'spk=' }
-      ])
-    });
+  test('chỉ select public fields và lọc bỏ userIds không phải ObjectId hợp lệ', async () => {
+    const validId = fakeId();
+    const selectMock = jest.fn().mockResolvedValue([
+      { _id: validId, username: 'alice', publicKey: 'pk=', signingPublicKey: 'spk=' }
+    ]);
+    User.find.mockReturnValue({ select: selectMock });
 
     const res = mkRes();
-    await groupController.getMemberKeys(mkReq({}, {}, 'uid_alice', { userIds: 'someid' }), res);
+    await groupController.getMemberKeys(
+      mkReq({}, {}, 'uid_alice', { userIds: `${validId},not-an-object-id` }),
+      res
+    );
 
-    res._body.forEach(u => {
-      expect(u).not.toHaveProperty('encryptedPrivateKey');
-      expect(u).not.toHaveProperty('authKeyHash');
-      expect(u).not.toHaveProperty('recoveryKeyHash');
-    });
+    expect(User.find).toHaveBeenCalledWith({ _id: { $in: [validId.toString()] } });
+    expect(selectMock).toHaveBeenCalledWith('_id username publicKey signingPublicKey');
+    expect(res._body).toHaveLength(1);
   });
 });
 
@@ -176,6 +175,187 @@ describe('groupController.createGroup()', () => {
     await groupController.createGroup(mkReq({ name: 'BadGroup', members }, {}, aliceId), res);
 
     expect(res._status).toBe(400);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════
+describe('groupController.getGroups()', () => {
+  test('trả danh sách nhóm kèm unreadCount và encrypted key của user hiện tại', async () => {
+    const aliceId = fakeId().toString();
+    const bobId   = fakeId().toString();
+    const gid     = fakeId();
+
+    Group.find.mockReturnValue({
+      select: jest.fn().mockReturnValue({
+        populate: jest.fn().mockResolvedValue([
+          {
+            _id:       gid,
+            name:      'Dev Team',
+            creator:   aliceId,
+            admins:    [aliceId],
+            createdAt: new Date('2026-01-01T00:00:00Z'),
+            members: [
+              {
+                userId:            { _id: { toString: () => aliceId }, username: 'alice' },
+                encryptedGroupKey: 'encAlice=',
+                keyIv:             'ivAlice=',
+                keyHolderId:       aliceId,
+              },
+              {
+                userId:            { _id: { toString: () => bobId }, username: 'bob' },
+                encryptedGroupKey: 'encBob=',
+                keyIv:             'ivBob=',
+                keyHolderId:       aliceId,
+              },
+            ],
+          },
+        ]),
+      }),
+    });
+    GroupMessage.countDocuments = jest.fn().mockResolvedValue(4);
+
+    const res = mkRes();
+    await groupController.getGroups(mkReq({}, {}, aliceId), res);
+
+    expect(Group.find).toHaveBeenCalledWith({ 'members.userId': aliceId });
+    expect(GroupMessage.countDocuments).toHaveBeenCalledWith({
+      groupId: gid,
+      sender:  { $ne: aliceId },
+      readBy:  { $ne: aliceId },
+    });
+    expect(res._body).toHaveLength(1);
+    expect(res._body[0]).toMatchObject({
+      _id:            gid,
+      name:           'Dev Team',
+      unreadCount:    4,
+      myEncryptedKey: 'encAlice=',
+      myKeyIv:        'ivAlice=',
+      myKeyHolderId:  aliceId,
+    });
+  });
+
+  test('lỗi DB → 500 + mảng rỗng', async () => {
+    Group.find.mockReturnValue({
+      select: jest.fn().mockReturnValue({
+        populate: jest.fn().mockRejectedValue(new Error('DB error')),
+      }),
+    });
+
+    const res = mkRes();
+    await groupController.getGroups(mkReq({}, {}, 'uid_alice'), res);
+
+    expect(res._status).toBe(500);
+    expect(res._body).toEqual([]);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════
+describe('groupController.getGroupHistory()', () => {
+  function mockGroupHistoryChain(rows = []) {
+    const chain = {
+      populate: jest.fn(() => chain),
+      sort:     jest.fn(() => chain),
+      limit:    jest.fn().mockResolvedValue(rows),
+    };
+    GroupMessage.find.mockReturnValue(chain);
+    GroupMessage.updateMany = jest.fn().mockResolvedValue({ modifiedCount: 1 });
+    return chain;
+  }
+
+  test('member lấy lịch sử thành công (cũ → mới), mark read và tính hasMore', async () => {
+    const aliceId = 'uid_alice';
+    const groupId = fakeId().toString();
+    Group.findById = jest.fn().mockResolvedValue(fakeGroup(aliceId, ['uid_bob']));
+    const m2 = { _id: 'm2', timestamp: new Date('2026-01-02') };
+    const m1 = { _id: 'm1', timestamp: new Date('2026-01-01') };
+    const chain = mockGroupHistoryChain([m2, m1]);
+
+    const res = mkRes();
+    await groupController.getGroupHistory(mkReq({}, { groupId }, aliceId, { limit: '2' }), res);
+
+    expect(GroupMessage.find).toHaveBeenCalledWith({ groupId });
+    expect(chain.sort).toHaveBeenCalledWith({ timestamp: -1 });
+    expect(chain.limit).toHaveBeenCalledWith(2);
+    expect(GroupMessage.updateMany).toHaveBeenCalledWith(
+      { groupId, readBy: { $ne: aliceId } },
+      { $addToSet: { readBy: aliceId } }
+    );
+    expect(res._body).toEqual({ messages: [m1, m2], hasMore: true });
+  });
+
+  test('có query before → áp dụng điều kiện timestamp $lt', async () => {
+    const aliceId = 'uid_alice';
+    const groupId = fakeId().toString();
+    const before  = '2026-06-01T00:00:00.000Z';
+    Group.findById = jest.fn().mockResolvedValue(fakeGroup(aliceId, []));
+    mockGroupHistoryChain([]);
+
+    const res = mkRes();
+    await groupController.getGroupHistory(mkReq({}, { groupId }, aliceId, { before, limit: '20' }), res);
+
+    expect(GroupMessage.find).toHaveBeenCalledWith({
+      groupId,
+      timestamp: { $lt: new Date(before) },
+    });
+    expect(res._body.hasMore).toBe(false);
+  });
+
+  test('không phải member hoặc nhóm không tồn tại → 403, không query GroupMessage', async () => {
+    Group.findById = jest.fn().mockResolvedValue(fakeGroup('uid_alice', []));
+
+    const res = mkRes();
+    await groupController.getGroupHistory(mkReq({}, { groupId: fakeId().toString() }, 'uid_stranger'), res);
+
+    expect(res._status).toBe(403);
+    expect(GroupMessage.find).not.toHaveBeenCalled();
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════
+describe('groupController.getGroupInfo()', () => {
+  test('groupId không phải ObjectId → 400', async () => {
+    const res = mkRes();
+    await groupController.getGroupInfo(mkReq({}, { groupId: 'bad-id' }, 'uid_alice'), res);
+
+    expect(res._status).toBe(400);
+    expect(Group.findById).not.toHaveBeenCalled();
+  });
+
+  test('nhóm không tồn tại → 404', async () => {
+    Group.findById = jest.fn().mockResolvedValue(null);
+
+    const res = mkRes();
+    await groupController.getGroupInfo(mkReq({}, { groupId: fakeId().toString() }, 'uid_alice'), res);
+
+    expect(res._status).toBe(404);
+  });
+
+  test('không phải member → 403', async () => {
+    const group = fakeGroup('uid_alice', []);
+    Group.findById = jest.fn().mockResolvedValue(group);
+
+    const res = mkRes();
+    await groupController.getGroupInfo(mkReq({}, { groupId: group._id.toString() }, 'uid_stranger'), res);
+
+    expect(res._status).toBe(403);
+  });
+
+  test('member hợp lệ → 200 trả thông tin nhóm đã populate', async () => {
+    const group = fakeGroup('uid_alice', ['uid_bob']);
+    const populated = { _id: group._id, name: 'Test Group', members: [], admins: [] };
+    Group.findById = jest.fn()
+      .mockResolvedValueOnce(group)
+      .mockReturnValueOnce({
+        populate: jest.fn().mockReturnValue({
+          populate: jest.fn().mockResolvedValue(populated),
+        }),
+      });
+
+    const res = mkRes();
+    await groupController.getGroupInfo(mkReq({}, { groupId: group._id.toString() }, 'uid_alice'), res);
+
+    expect(res._status).toBeNull();
+    expect(res._body).toEqual(populated);
   });
 });
 
@@ -284,6 +464,22 @@ describe('groupController.addMember()', () => {
 
     expect(res._status).toBe(400);
   });
+
+  test('thiếu thông tin thành viên → 400', async () => {
+    const res = mkRes();
+    await groupController.addMember(mkReq({ userId: 'uid_x' }, { groupId: fakeId().toString() }, 'uid_alice'), res);
+    expect(res._status).toBe(400);
+  });
+
+  test('nhóm không tồn tại → 404', async () => {
+    Group.findById = jest.fn().mockResolvedValue(null);
+    const res = mkRes();
+    await groupController.addMember(
+      mkReq({ userId: 'uid_x', encryptedGroupKey: 'e=', keyIv: 'iv=' }, { groupId: fakeId().toString() }, 'uid_alice'),
+      res
+    );
+    expect(res._status).toBe(404);
+  });
 });
 
 // ════════════════════════════════════════════════════════════════════════
@@ -339,6 +535,24 @@ describe('groupController.removeMember()', () => {
     );
 
     expect(res._status).toBe(403);
+  });
+
+  test('admin không thể tự xoá chính mình → 400', async () => {
+    const aliceId = 'uid_alice_self';
+    const bobId   = 'uid_bob_admin';
+    const group   = fakeGroup(aliceId, [bobId], {
+      admins: [{ toString: () => aliceId }, { toString: () => bobId }],
+    });
+    Group.findById = jest.fn().mockResolvedValue(group);
+
+    const res = mkRes();
+    await groupController.removeMember(
+      mkReq({ userId: bobId }, { groupId: group._id.toString() }, bobId),
+      res
+    );
+
+    expect(res._status).toBe(400);
+    expect(group.save).not.toHaveBeenCalled();
   });
 });
 
@@ -398,6 +612,15 @@ describe('groupController.leaveGroup()', () => {
     expect(res._body.success).toBe(true);
     expect(Group.findByIdAndDelete).toHaveBeenCalled();
     expect(GroupMessage.deleteMany).toHaveBeenCalled();
+  });
+
+  test('không phải member hoặc nhóm không tồn tại → 404', async () => {
+    Group.findById = jest.fn().mockResolvedValue(fakeGroup('uid_alice', []));
+
+    const res = mkRes();
+    await groupController.leaveGroup(mkReq({}, { groupId: fakeId().toString() }, 'uid_stranger'), res);
+
+    expect(res._status).toBe(404);
   });
 });
 
@@ -498,6 +721,33 @@ describe('groupController.toggleGroupReaction()', () => {
     );
 
     expect(msg.reactions).toHaveLength(0);
+  });
+
+  test('khác emoji → đổi emoji tại chỗ, không thêm entry mới', async () => {
+    const msgId = fakeId().toString();
+    const msg   = makeGroupMsg('uid_alice', [{ emoji: '👍', userId: { toString: () => 'uid_alice' } }]);
+    GroupMessage.findById = jest.fn().mockResolvedValue(msg);
+    Group.findById        = jest.fn().mockResolvedValue(fakeGroupWithMember('uid_alice'));
+
+    const res = mkRes();
+    await groupController.toggleGroupReaction(
+      mkReq({ messageId: msgId, emoji: '😂' }, {}, 'uid_alice'), res
+    );
+
+    expect(res._body.success).toBe(true);
+    expect(msg.reactions).toHaveLength(1);
+    expect(msg.reactions[0].emoji).toBe('😂');
+  });
+
+  test('tin nhắn không tồn tại → 404', async () => {
+    GroupMessage.findById = jest.fn().mockResolvedValue(null);
+
+    const res = mkRes();
+    await groupController.toggleGroupReaction(
+      mkReq({ messageId: fakeId().toString(), emoji: '👍' }, {}, 'uid_alice'), res
+    );
+
+    expect(res._status).toBe(404);
   });
 
   test('emoji không hợp lệ → 400', async () => {

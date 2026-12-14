@@ -6,14 +6,17 @@ process.env.NODE_ENV       = 'test';
 jest.mock('../../models/Message');
 jest.mock('../../models/User');
 jest.mock('../../models/Friendship');
+jest.mock('../../utils/onlineUsers', () => ({
+  isOnline: jest.fn().mockReturnValue(false),
+}));
 jest.mock('../../utils/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const mongoose   = require('mongoose');
-const Message    = require('../../models/Message');
-const Friendship = require('../../models/Friendship');
+const mongoose       = require('mongoose');
+const Message        = require('../../models/Message');
+const User           = require('../../models/User');
+const Friendship     = require('../../models/Friendship');
+const onlineUsers    = require('../../utils/onlineUsers');
 const chatController = require('../../controllers/chatController');
-
-global.onlineUsers = new Set();
 
 function mkRes() {
   return {
@@ -37,12 +40,14 @@ function fakeMsg(overrides = {}) {
     read:             overrides.read      ?? false,
     reactions:        overrides.reactions || [],
     timestamp:        new Date(),
-    save:             jest.fn().mockResolvedThis ? undefined : undefined,
     ...overrides,
   };
 }
 
-beforeEach(() => { jest.clearAllMocks(); global.onlineUsers.clear(); });
+beforeEach(() => {
+  jest.clearAllMocks();
+  onlineUsers.isOnline.mockReturnValue(false);
+});
 
 // ════════════════════════════════════════════════════════════════════════
 describe('chatController.getChatHistory()', () => {
@@ -337,6 +342,87 @@ describe('chatController.getContacts()', () => {
     const bob = res._body.find(c => c.username === 'bob');
     expect(bob.isBlocker).toBe(false);
   });
+
+  test('online phản ánh đúng kết quả từ onlineUsers.isOnline()', async () => {
+    const aliceId = new mongoose.Types.ObjectId();
+    const bobId   = new mongoose.Types.ObjectId();
+    const carolId = new mongoose.Types.ObjectId();
+
+    onlineUsers.isOnline.mockImplementation(id => id === bobId.toString());
+    Friendship.find.mockReturnValue({
+      populate: jest.fn().mockResolvedValue([
+        { requester: { _id: aliceId, username: 'alice' }, recipient: { _id: bobId, username: 'bob' }, status: 'accepted' },
+        { requester: { _id: aliceId, username: 'alice' }, recipient: { _id: carolId, username: 'carol' }, status: 'accepted' },
+      ])
+    });
+
+    const res = mkRes();
+    await chatController.getContacts(mkReq({}, {}, aliceId.toString()), res);
+
+    expect(res._body.find(c => c.username === 'bob').online).toBe(true);
+    expect(res._body.find(c => c.username === 'carol').online).toBe(false);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════
+describe('chatController.getFriendRequests()', () => {
+  test('trả danh sách lời mời đang chờ (fromId, fromUser)', async () => {
+    const bobId = new mongoose.Types.ObjectId();
+    Friendship.find.mockReturnValue({
+      populate: jest.fn().mockResolvedValue([
+        { requester: { _id: bobId, username: 'bob' }, status: 'pending' },
+      ]),
+    });
+
+    const res = mkRes();
+    await chatController.getFriendRequests(mkReq({}, {}, 'uid_alice'), res);
+
+    expect(Friendship.find).toHaveBeenCalledWith({ recipient: 'uid_alice', status: 'pending' });
+    expect(res._status).toBeNull();
+    expect(res._body).toEqual([{ fromId: bobId, fromUser: 'bob' }]);
+  });
+
+  test('lỗi DB → 500 + mảng rỗng', async () => {
+    Friendship.find.mockReturnValue({
+      populate: jest.fn().mockRejectedValue(new Error('DB error')),
+    });
+
+    const res = mkRes();
+    await chatController.getFriendRequests(mkReq({}, {}, 'uid_alice'), res);
+
+    expect(res._status).toBe(500);
+    expect(res._body).toEqual([]);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════
+describe('chatController.getNotifications()', () => {
+  test('trả notifications sắp xếp mới nhất trước', async () => {
+    const older = { _id: 'n1', content: 'old', createdAt: new Date('2026-01-01T10:00:00Z') };
+    const newer = { _id: 'n2', content: 'new', createdAt: new Date('2026-01-02T10:00:00Z') };
+    User.findById.mockReturnValue({
+      select: jest.fn().mockResolvedValue({ notifications: [older, newer] }),
+    });
+
+    const res = mkRes();
+    await chatController.getNotifications(mkReq({}, {}, 'uid_alice'), res);
+
+    expect(User.findById).toHaveBeenCalledWith('uid_alice');
+    expect(res._status).toBeNull();
+    expect(res._body.map(n => n._id)).toEqual(['n2', 'n1']);
+  });
+
+  test('lỗi DB → 500 + mảng rỗng', async () => {
+    User.findById.mockReturnValue({
+      select: jest.fn().mockRejectedValue(new Error('DB error')),
+    });
+
+    const res = mkRes();
+    await chatController.getNotifications(mkReq({}, {}, 'uid_alice'), res);
+
+    expect(res._status).toBe(500);
+    expect(res._body).toEqual([]);
+  });
 });
 
 // ════════════════════════════════════════════════════════════════════════
@@ -537,5 +623,16 @@ describe('chatController.toggleReaction()', () => {
     await chatController.toggleReaction(mkReq({ messageId: 'bad', emoji: '👍' }), res);
 
     expect(res._status).toBe(400);
+  });
+
+  test('tin nhắn không tồn tại → 404', async () => {
+    Message.findById = jest.fn().mockResolvedValue(null);
+    const res = mkRes();
+    await chatController.toggleReaction(
+      mkReq({ messageId: new mongoose.Types.ObjectId().toString(), emoji: '👍' }, {}, 'uid_alice'),
+      res
+    );
+
+    expect(res._status).toBe(404);
   });
 });

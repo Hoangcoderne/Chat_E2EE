@@ -208,7 +208,7 @@ describe('presenceHandler — group_typing / stop_group_typing', () => {
         presenceHandler(io, socket);
         await socket._trigger('group_typing', { groupId: 'gid_001' });
 
-        expect(socket.to).toHaveBeenCalledWith('gid_001');
+        expect(socket.to).toHaveBeenCalledWith('group:gid_001');
         expect(socket._toEmitter.emit).toHaveBeenCalledWith('group_user_typing', {
             userId:   'uid_alice',
             username: 'alice',
@@ -232,7 +232,7 @@ describe('presenceHandler — group_typing / stop_group_typing', () => {
         presenceHandler(io, socket);
         await socket._trigger('stop_group_typing', { groupId: 'gid_001' });
 
-        expect(socket.to).toHaveBeenCalledWith('gid_001');
+        expect(socket.to).toHaveBeenCalledWith('group:gid_001');
         expect(socket._toEmitter.emit).toHaveBeenCalledWith('group_user_stop_typing', {
             userId: 'uid_alice',
         });

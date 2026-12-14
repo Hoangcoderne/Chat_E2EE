@@ -103,6 +103,16 @@ describe('POST /api/groups/create', () => {
     expect(res.status).toBe(401);
     expect(groupController.createGroup).not.toHaveBeenCalled();
   });
+
+  test('payload không hợp lệ (< 2 thành viên hoặc tên rỗng) → 400 VALIDATION_ERROR', async () => {
+    const res = await request(app)
+      .post('/api/groups/create')
+      .set('Authorization', `Bearer ${makeToken()}`)
+      .send({ name: '   ', members: [] });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(groupController.createGroup).not.toHaveBeenCalled();
+  });
 });
 
 describe('GET /api/groups/:groupId/history', () => {
@@ -153,6 +163,16 @@ describe('POST /api/groups/:groupId/add-member', () => {
     const res = await request(app).post('/api/groups/gid1/add-member').send({});
     expect(res.status).toBe(401);
   });
+
+  test('groupId sai định dạng hoặc thiếu key → 400 VALIDATION_ERROR', async () => {
+    const res = await request(app)
+      .post('/api/groups/not-an-id/add-member')
+      .set('Authorization', `Bearer ${makeToken()}`)
+      .send({ userId: '507f1f77bcf86cd799439022' });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(groupController.addMember).not.toHaveBeenCalled();
+  });
 });
 
 describe('POST /api/groups/:groupId/remove-member', () => {
@@ -163,6 +183,16 @@ describe('POST /api/groups/:groupId/remove-member', () => {
       .send({ userId: '507f1f77bcf86cd799439022' });
     expect(res.status).toBe(200);
     expect(groupController.removeMember).toHaveBeenCalledTimes(1);
+  });
+
+  test('userId sai định dạng → 400 VALIDATION_ERROR', async () => {
+    const res = await request(app)
+      .post('/api/groups/507f1f77bcf86cd799439011/remove-member')
+      .set('Authorization', `Bearer ${makeToken()}`)
+      .send({ userId: 'bad-id' });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(groupController.removeMember).not.toHaveBeenCalled();
   });
 });
 
@@ -200,6 +230,16 @@ describe('POST /api/groups/message/delete', () => {
     expect(res.status).toBe(401);
     expect(groupController.deleteGroupMessage).not.toHaveBeenCalled();
   });
+
+  test('messageId không phải ObjectId → 400 VALIDATION_ERROR', async () => {
+    const res = await request(app)
+      .post('/api/groups/message/delete')
+      .set('Authorization', `Bearer ${makeToken()}`)
+      .send({ messageId: 'bad-msg-id' });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(groupController.deleteGroupMessage).not.toHaveBeenCalled();
+  });
 });
 
 describe('POST /api/groups/message/reaction', () => {
@@ -210,5 +250,15 @@ describe('POST /api/groups/message/reaction', () => {
       .send({ messageId: '507f1f77bcf86cd799439011', emoji: '👍' });
     expect(res.status).toBe(200);
     expect(groupController.toggleGroupReaction).toHaveBeenCalledTimes(1);
+  });
+
+  test('emoji không hợp lệ → 400 VALIDATION_ERROR', async () => {
+    const res = await request(app)
+      .post('/api/groups/message/reaction')
+      .set('Authorization', `Bearer ${makeToken()}`)
+      .send({ messageId: '507f1f77bcf86cd799439011', emoji: '🤡' });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe('VALIDATION_ERROR');
+    expect(groupController.toggleGroupReaction).not.toHaveBeenCalled();
   });
 });

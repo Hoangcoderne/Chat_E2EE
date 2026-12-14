@@ -53,7 +53,7 @@ module.exports = function presenceHandler(io, socket) {
     // group_typing / stop_group_typing: relay trạng thái đang soạn tin (Group)
     socket.on('group_typing', ({ groupId }) => {
         if (!socket.userId || !groupId) return;
-        socket.to(groupId).emit('group_user_typing', {
+        socket.to('group:' + groupId).emit('group_user_typing', {
             userId:   socket.userId,
             username: socket.username,
         });
@@ -61,6 +61,6 @@ module.exports = function presenceHandler(io, socket) {
 
     socket.on('stop_group_typing', ({ groupId }) => {
         if (!socket.userId || !groupId) return;
-        socket.to(groupId).emit('group_user_stop_typing', { userId: socket.userId });
+        socket.to('group:' + groupId).emit('group_user_stop_typing', { userId: socket.userId });
     });
 };

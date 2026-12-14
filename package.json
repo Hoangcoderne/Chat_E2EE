@@ -9,11 +9,11 @@
     "install:client": "npm --prefix client install",
     "db:indexes": "node scripts/ensure-indexes.js",
     "db:explain-history": "node scripts/explain-chat-history.js",
-    "test": "cross-env NODE_OPTIONS=--experimental-vm-modules SUPPRESS_JEST_WARNINGS=true jest --runInBand --forceExit",
-    "test:unit": "cross-env NODE_OPTIONS=--experimental-vm-modules SUPPRESS_JEST_WARNINGS=true jest --runInBand --forceExit --testPathPatterns=unit",
-    "test:integration": "cross-env NODE_OPTIONS=--experimental-vm-modules SUPPRESS_JEST_WARNINGS=true jest --runInBand --forceExit --testPathPatterns=integration",
-    "test:api": "cross-env NODE_OPTIONS=--experimental-vm-modules SUPPRESS_JEST_WARNINGS=true jest --runInBand --forceExit --testPathPatterns=api",
-    "test:coverage": "cross-env NODE_OPTIONS=--experimental-vm-modules SUPPRESS_JEST_WARNINGS=true jest --runInBand --forceExit --coverage"
+    "test": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand --forceExit",
+    "test:unit": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand --forceExit --testPathPatterns=unit",
+    "test:integration": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand --forceExit --testPathPatterns=integration",
+    "test:api": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand --forceExit --testPathPatterns=api",
+    "test:coverage": "cross-env NODE_OPTIONS=--experimental-vm-modules jest --runInBand --forceExit --coverage"
   },
   "jest": {
     "testEnvironment": "node",
@@ -24,11 +24,10 @@
     "collectCoverageFrom": [
       "src/controllers/**/*.js",
       "src/middleware/**/*.js",
+      "src/services/**/*.js",
       "src/utils/**/*.js",
-      "src/socket/**/*.js"
-    ],
-    "setupFiles": [
-      "./src/__tests__/helpers/browserGlobals.js"
+      "src/socket/**/*.js",
+      "!src/**/*.test.js"
     ]
   },
   "dependencies": {

@@ -10,3 +10,4 @@ logs/combined.log
 logs/error.log
 /postman
 /.agents
+/coverage

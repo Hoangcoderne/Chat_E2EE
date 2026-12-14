@@ -1,5 +1,5 @@
 // src/__tests__/unit/validators.test.js
-// Unit tests cho src/middleware/validators.js
+// Unit tests cho src/middleware/validators/ (auth, chat, group validators)
 // Test từng validation rule thông qua express request pipeline giả lập.
 
 const express = require('express');
@@ -9,13 +9,25 @@ const {
   registerValidation,
   verifyRecoveryValidation,
   resetPasswordValidation,
+  targetIdValidation,
+  messageIdValidation,
+  reactionValidation,
+  partnerIdValidation,
+  createGroupValidation,
+  addMemberValidation,
+  removeMemberValidation,
+  deleteGroupMessageValidation,
+  groupReactionValidation,
 } = require('../../middleware/validators');
 
+const VALID_ID_1 = '507f1f77bcf86cd799439011';
+const VALID_ID_2 = '507f1f77bcf86cd799439022';
+
 // ── Helper: tạo mini Express app với validation chain ──────────────────
-function makeApp(middlewares) {
+function makeApp(middlewares, { method = 'post', route = '/test' } = {}) {
   const app = express();
   app.use(express.json());
-  app.post('/test', ...middlewares, (req, res) => res.json({ ok: true }));
+  app[method](route, ...middlewares, (req, res) => res.json({ ok: true }));
   return app;
 }
 
@@ -228,6 +240,138 @@ describe('src/middleware/validators.js', () => {
     test('newAuthKeyHash quá ngắn → 400', async () => {
       const res = await request(app).post('/test').send({ ...validReset, newAuthKeyHash: 'short' });
       expect(res.status).toBe(400);
+    });
+  });
+
+  // ══════════════════════════════════════════════════════
+  // chatValidators
+  // ══════════════════════════════════════════════════════
+  describe('targetIdValidation', () => {
+    const app = makeApp(targetIdValidation);
+
+    test('MongoId hợp lệ → 200', async () => {
+      const res = await request(app).post('/test').send({ targetId: VALID_ID_1 });
+      expect(res.status).toBe(200);
+    });
+
+    test('thiếu hoặc sai định dạng MongoId → 400 VALIDATION_ERROR', async () => {
+      expect((await request(app).post('/test').send({})).status).toBe(400);
+      const res = await request(app).post('/test').send({ targetId: 'not-a-mongo-id' });
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('VALIDATION_ERROR');
+    });
+  });
+
+  describe('messageIdValidation & reactionValidation', () => {
+    const delApp   = makeApp(messageIdValidation);
+    const reactApp = makeApp(reactionValidation);
+
+    test('messageId hợp lệ → 200; sai → 400', async () => {
+      expect((await request(delApp).post('/test').send({ messageId: VALID_ID_1 })).status).toBe(200);
+      expect((await request(delApp).post('/test').send({ messageId: 'bad-id' })).status).toBe(400);
+    });
+
+    test('reaction hợp lệ → 200; emoji ngoài whitelist hoặc thiếu → 400', async () => {
+      expect((await request(reactApp).post('/test').send({ messageId: VALID_ID_1, emoji: '❤️' })).status).toBe(200);
+      const badEmoji = await request(reactApp).post('/test').send({ messageId: VALID_ID_1, emoji: '🤡' });
+      expect(badEmoji.status).toBe(400);
+      expect(badEmoji.body.code).toBe('VALIDATION_ERROR');
+      expect((await request(reactApp).post('/test').send({ messageId: 'bad', emoji: '👍' })).status).toBe(400);
+    });
+  });
+
+  describe('partnerIdValidation', () => {
+    const app = makeApp(partnerIdValidation, { method: 'get', route: '/history/:partnerId' });
+
+    test('partnerId MongoId hợp lệ + query hợp lệ → 200', async () => {
+      const res = await request(app).get(`/history/${VALID_ID_1}?before=2026-06-01T00:00:00.000Z&limit=50`);
+      expect(res.status).toBe(200);
+    });
+
+    test('partnerId không phải MongoId → 400', async () => {
+      const res = await request(app).get('/history/invalid-partner-id');
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe('VALIDATION_ERROR');
+    });
+
+    test('before không phải ISO8601 hoặc limit ngoài [1..100] → 400', async () => {
+      expect((await request(app).get(`/history/${VALID_ID_1}?before=invalid-date`)).status).toBe(400);
+      expect((await request(app).get(`/history/${VALID_ID_1}?limit=0`)).status).toBe(400);
+      expect((await request(app).get(`/history/${VALID_ID_1}?limit=101`)).status).toBe(400);
+    });
+  });
+
+  // ══════════════════════════════════════════════════════
+  // groupValidators
+  // ══════════════════════════════════════════════════════
+  describe('createGroupValidation', () => {
+    const app = makeApp(createGroupValidation);
+    const validGroup = {
+      name: 'Team E2EE',
+      members: [
+        { userId: VALID_ID_1, encryptedGroupKey: 'enc1=', keyIv: 'iv1=' },
+        { userId: VALID_ID_2, encryptedGroupKey: 'enc2=', keyIv: 'iv2=' },
+      ],
+    };
+
+    test('payload hợp lệ → 200', async () => {
+      expect((await request(app).post('/test').send(validGroup)).status).toBe(200);
+    });
+
+    test('tên trống hoặc vượt 50 ký tự → 400', async () => {
+      expect((await request(app).post('/test').send({ ...validGroup, name: '   ' })).status).toBe(400);
+      expect((await request(app).post('/test').send({ ...validGroup, name: 'a'.repeat(51) })).status).toBe(400);
+    });
+
+    test('ít hơn 2 thành viên hoặc thành viên thiếu key / sai ObjectId → 400', async () => {
+      expect((await request(app).post('/test').send({ ...validGroup, members: [validGroup.members[0]] })).status).toBe(400);
+      expect((await request(app).post('/test').send({
+        ...validGroup,
+        members: [validGroup.members[0], { userId: 'bad-id', encryptedGroupKey: 'e=', keyIv: 'i=' }],
+      })).status).toBe(400);
+      expect((await request(app).post('/test').send({
+        ...validGroup,
+        members: [validGroup.members[0], { userId: VALID_ID_2, keyIv: 'i=' }],
+      })).status).toBe(400);
+    });
+  });
+
+  describe('addMemberValidation & removeMemberValidation', () => {
+    const addApp = makeApp(addMemberValidation,    { route: '/:groupId/add' });
+    const rmApp  = makeApp(removeMemberValidation, { route: '/:groupId/remove' });
+
+    test('addMember hợp lệ → 200; groupId/userId sai hoặc thiếu key → 400', async () => {
+      expect((await request(addApp).post(`/${VALID_ID_1}/add`).send({
+        userId: VALID_ID_2, encryptedGroupKey: 'enc=', keyIv: 'iv=',
+      })).status).toBe(200);
+      expect((await request(addApp).post('/bad-gid/add').send({
+        userId: VALID_ID_2, encryptedGroupKey: 'enc=', keyIv: 'iv=',
+      })).status).toBe(400);
+      expect((await request(addApp).post(`/${VALID_ID_1}/add`).send({
+        userId: VALID_ID_2, keyIv: 'iv=',
+      })).status).toBe(400);
+    });
+
+    test('removeMember hợp lệ → 200; groupId hoặc userId sai → 400', async () => {
+      expect((await request(rmApp).post(`/${VALID_ID_1}/remove`).send({ userId: VALID_ID_2 })).status).toBe(200);
+      expect((await request(rmApp).post('/bad-gid/remove').send({ userId: VALID_ID_2 })).status).toBe(400);
+      expect((await request(rmApp).post(`/${VALID_ID_1}/remove`).send({ userId: 'bad-uid' })).status).toBe(400);
+    });
+  });
+
+  describe('deleteGroupMessageValidation & groupReactionValidation', () => {
+    const delApp   = makeApp(deleteGroupMessageValidation);
+    const reactApp = makeApp(groupReactionValidation);
+
+    test('deleteGroupMessage hợp lệ → 200; messageId sai → 400', async () => {
+      expect((await request(delApp).post('/test').send({ messageId: VALID_ID_1 })).status).toBe(200);
+      expect((await request(delApp).post('/test').send({ messageId: 'bad' })).status).toBe(400);
+    });
+
+    test('groupReaction hợp lệ → 200; emoji hoặc messageId sai → 400', async () => {
+      expect((await request(reactApp).post('/test').send({ messageId: VALID_ID_1, emoji: '😂' })).status).toBe(200);
+      expect((await request(reactApp).post('/test').send({ messageId: VALID_ID_1, emoji: '🔥' })).status).toBe(400);
+      expect((await request(reactApp).post('/test').send({ messageId: 'bad', emoji: '👍' })).status).toBe(400);
     });
   });
 });
